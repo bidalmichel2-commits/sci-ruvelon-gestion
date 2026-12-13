@@ -405,6 +405,7 @@
     await loadCurrentProfile();
     updateUserChrome();
     await loadAll();
+    await syncPointedRemuneration();
     if (state.profile.role === "tenant") {
       if (!state.profile.locataire_id) throw new Error("Aucun dossier locataire n’est associé à ce compte. Contactez la SCI.");
       state.route = "espace-locataire";
@@ -2009,7 +2010,7 @@
     let changed = false;
     for (const row of state.data.remuneration_gerant) {
       const details = parseRemunerationDetails(row);
-      if (details.encaissements_source !== "pointage") continue;
+      if (remunerationReceiptSource(row) !== "pointage") continue;
       const receipts = pointedReceipts(row.mois, row);
       const ht = sum(receipts, "encaissement_ht");
       if (ht === Number(row.encaissements_ht) && JSON.stringify(receipts) === JSON.stringify(details.encaissements)) continue;
