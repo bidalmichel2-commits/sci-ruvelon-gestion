@@ -139,6 +139,7 @@ create table if not exists public.loyers_mensuels (
   charges_mensuelles numeric(12,2) not null default 0 check (charges_mensuelles >= 0),
   total_attendu numeric(12,2) not null default 0 check (total_attendu >= 0),
   total_paye numeric(12,2) not null default 0 check (total_paye >= 0),
+  origine_pointage text not null default 'logiciel' check (origine_pointage in ('logiciel', 'excel')),
   solde numeric(12,2) generated always as (round(total_attendu - total_paye, 2)) stored,
   facture_meg_faite boolean not null default false,
   date_facture_meg date,
