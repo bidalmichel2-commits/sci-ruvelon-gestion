@@ -33,8 +33,7 @@ function remunerationGerant({ encaissementsHt, km, baremeKm, primeEdl, primeResp
     totalCompteCourant: money(
       encaissementsHt * 0.07 * 0.70 +
       km * baremeKm +
-      money(primeEdl) +
-      money(primeResponsabilite) +
+      money((money(primeEdl) + money(primeResponsabilite)) * 0.70) +
       (autresFraisInclus ? money(autresFrais) : 0)
     )
   };
@@ -66,7 +65,7 @@ function remunerationDetail({ encaissements, interventions, primes, primeRespons
     km,
     autresFrais,
     primeEdl,
-    total: money(encaissementsHt * 0.07 * 0.70 + km * 0.636 + primeEdl + primeResponsabilite + (autresFraisInclus ? autresFrais : 0))
+    total: money(encaissementsHt * 0.07 * 0.70 + km * 0.636 + money((primeEdl + primeResponsabilite) * 0.70) + (autresFraisInclus ? autresFrais : 0))
   };
 }
 
@@ -99,7 +98,7 @@ assert.deepEqual(remuneration2026, {
   remunerationBrute: 700,
   remunerationNette: 490,
   fraisKm: 63.6,
-  totalCompteCourant: 1003.6
+  totalCompteCourant: 868.6
 });
 
 const remunerationAvecAutresFrais = remunerationGerant({
@@ -112,7 +111,7 @@ const remunerationAvecAutresFrais = remunerationGerant({
   autresFraisInclus: true
 });
 
-assert.equal(remunerationAvecAutresFrais.totalCompteCourant, 1028.6);
+assert.equal(remunerationAvecAutresFrais.totalCompteCourant, 893.6);
 
 assert.equal(niveauAlerteBail(-1), "expired");
 assert.equal(niveauAlerteBail(92), "three");
@@ -140,7 +139,7 @@ assert.deepEqual(detailMai, {
   km: 94,
   autresFrais: 87.76,
   primeEdl: 500,
-  total: 818.41
+  total: 668.41
 });
 
 console.log("OK - calculs loyers, remuneration et alertes baux");

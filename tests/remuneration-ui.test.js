@@ -28,13 +28,15 @@ async function run(viewport) {
   assert.equal(await page.locator('[data-recap="nette"]').innerText(), "49.00 EUR");
   assert.equal(await page.locator('[data-recap="frais_km"]').innerText(), "6.36 EUR");
   assert.equal(await page.locator('[data-recap="primes"]').innerText(), "400.00 EUR");
+  assert.equal(await page.locator('[data-recap="prime_abattement"]').innerText(), "120.00 EUR");
+  assert.equal(await page.locator('[data-recap="prime_nette"]').innerText(), "280.00 EUR");
   assert.equal(await page.locator('[data-recap="autres"]').innerText(), "25.00 EUR");
-  assert.equal(await page.locator('[data-recap="total"]').innerText(), "455.36 EUR");
+  assert.equal(await page.locator('[data-recap="total"]').innerText(), "335.36 EUR");
   const recapLabels = await page.locator(".recap-section").innerText();
   assert.match(recapLabels, /Nette de base après abattement · hors primes et km/);
   assert.match(recapLabels, /Frais km remboursés par la SCI · inclus au total/);
-  assert.match(recapLabels, /Primes · ajoutées au compte courant/);
-  assert.match(recapLabels, /Total porté au compte courant = nette de base \+ primes \+ km SCI/);
+  assert.match(recapLabels, /Primes nettes ajoutées au compte courant/);
+  assert.match(recapLabels, /Total porté au compte courant = nette de base \+ primes nettes \+ km SCI/);
 
   const overflow = await page.locator("#modal-body").evaluate((element) => element.scrollWidth > element.clientWidth + 1);
   assert.equal(overflow, false, `Le formulaire deborde horizontalement en ${viewport.width}px`);

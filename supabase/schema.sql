@@ -202,8 +202,7 @@ create table if not exists public.remuneration_gerant (
     round(
       encaissements_ht * 0.07 * 0.70
       + km * bareme_km
-      + prime_edl
-      + prime_responsabilite
+      + round((prime_edl + prime_responsabilite) * 0.70, 2)
       + case when autres_frais_inclus_total then autres_frais else 0 end,
       2
     )

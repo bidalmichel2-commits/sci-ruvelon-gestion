@@ -128,8 +128,7 @@
       r.total_compte_courant = round2(
         (Number(r.encaissements_ht) || 0) * 0.07 * 0.70 +
         (Number(r.km) || 0) * (Number(r.bareme_km) || 0.636) +
-        (Number(r.prime_edl) || 0) +
-        (Number(r.prime_responsabilite) || 0) +
+        ((Number(r.prime_edl) || 0) + (Number(r.prime_responsabilite) || 0)) * 0.70 +
         (r.autres_frais_inclus_total ? (Number(r.autres_frais) || 0) : 0)
       );
     }
@@ -1972,10 +1971,12 @@
   }
 
   function remunerationMonthValues(row) {
+    const primesBrutes = round2((Number(row.prime_edl) || 0) + (Number(row.prime_responsabilite) || 0));
     return {
       brut: Number(row.remuneration_brute_7pc) || round2((Number(row.encaissements_ht) || 0) * 0.07),
       net: Number(row.remuneration_apres_abattement) || round2((Number(row.encaissements_ht) || 0) * 0.07 * 0.70),
-      primes: round2((Number(row.prime_edl) || 0) + (Number(row.prime_responsabilite) || 0)),
+      primesBrutes,
+      primes: round2(primesBrutes * 0.70),
       fraisKm: Number(row.frais_km) || round2((Number(row.km) || 0) * (Number(row.bareme_km) || 0.636)),
       total: Number(row.total_compte_courant) || 0
     };
@@ -2042,7 +2043,8 @@
     const total = sum(rows, "total_compte_courant");
     const ht = sum(rows, "encaissements_ht");
     const net = sum(rows, "remuneration_apres_abattement");
-    const primes = round2(sum(rows, "prime_edl") + sum(rows, "prime_responsabilite"));
+    const primesBrutes = round2(sum(rows, "prime_edl") + sum(rows, "prime_responsabilite"));
+    const primes = round2(primesBrutes * 0.70);
     const fraisKm = sum(rows, "frais_km");
     const heures = sum(rows, "heures");
     const autres = sum(rows, "autres_frais");
@@ -2055,17 +2057,17 @@
         <div class="cards remuneration-cards">
           <div class="card"><small>HT encaisse</small><strong>${euro(ht)}</strong></div>
           <div class="card"><small>Rémunération nette de base · hors primes et km</small><strong>${euro(net)}</strong><span>70 % de la rémunération brute</span></div>
-          <div class="card"><small>Primes ajoutées au compte courant</small><strong>${euro(primes)}</strong></div>
+          <div class="card"><small>Primes nettes après abattement de 30 %</small><strong>${euro(primes)}</strong><span>Brut : ${euro(primesBrutes)}</span></div>
           <div class="card"><small>Frais km SCI ajoutés au compte courant</small><strong>${euro(fraisKm)}</strong></div>
           <div class="card orange"><small>Déplacements à ma charge · 0,47 €/km</small><strong>${euro(perso)}</strong><span>${kmPerso.toFixed(1)} km à ma charge</span></div>
           <div class="card"><small>Heures</small><strong>${heures.toFixed(2)}</strong></div>
           <div class="card green"><small>Total inscrit au compte courant</small><strong>${euro(total)}</strong><span>Nette de base + primes + frais km SCI${rows.some(r=>r.autres_frais_inclus_total) ? " + autres frais cochés" : ""}</span></div>
         </div>
-        <div class="notice info remuneration-explanation"><strong>À lire :</strong> la rémunération nette affichée est la base après abattement de 30 % ; elle n’inclut ni les primes ni les frais km. Le total du compte courant les ajoute. Les déplacements personnels à 0,47 €/km restent à votre charge et ne sont pas ajoutés. Les autres frais ne sont ajoutés que si leur case est cochée.</div>
+        <div class="notice info remuneration-explanation"><strong>À lire :</strong> l’abattement de 30 % s’applique à la rémunération de base et aux primes. Les primes sont saisies en brut, puis 70 % sont ajoutés au compte courant. Les frais km SCI s’ajoutent ensuite ; les déplacements personnels à 0,47 €/km restent à votre charge. Les autres frais ne sont ajoutés que si leur case est cochée.</div>
         ${String(state.year) === "2026" && autres ? `<div class="notice info">Autres frais 2026 : ${euro(autres)} indiques pour memoire et exclus du compte courant.</div>` : ""}
         <div class="table-wrap desktop-table remuneration-table">
           <table class="data-table">
-            <thead><tr><th>Mois</th><th class="num">HT encaissé</th><th class="num">Brute 7 %</th><th class="num">Nette de base</th><th class="num">Primes ajoutées</th><th class="num">Frais km SCI ajoutés</th><th class="num">Autres frais</th><th class="num">Total compte courant</th><th class="num">Heures</th><th></th></tr></thead>
+            <thead><tr><th>Mois</th><th class="num">HT encaissé</th><th class="num">Brute 7 %</th><th class="num">Nette de base</th><th class="num">Primes nettes</th><th class="num">Frais km SCI ajoutés</th><th class="num">Autres frais</th><th class="num">Total compte courant</th><th class="num">Heures</th><th></th></tr></thead>
             <tbody>${rows.map((r) => {
               const values = remunerationMonthValues(r);
               return `<tr>
@@ -2073,10 +2075,10 @@
                 <td class="num">${euro(r.encaissements_ht)}</td>
                 <td class="num">${euro(values.brut)}</td>
                 <td class="num">${euro(values.net)}<div class="table-sub">hors primes et km</div></td>
-                <td class="num">${euro(values.primes)}</td>
+                <td class="num">${euro(values.primes)}<div class="table-sub">Brut ${euro(values.primesBrutes)} · abattement 30 %</div></td>
                 <td class="num">${euro(values.fraisKm)}<div class="table-sub">À ma charge : ${savedTravel(r).kmPerso.toFixed(1)} km · ${euro(savedTravel(r).fraisPerso)}</div></td>
                 <td class="num">${euro(r.autres_frais)}<div class="table-sub">${r.autres_frais_inclus_total ? "inclus" : "hors total"}</div></td>
-                <td class="num"><strong>${euro(values.total)}</strong><div class="table-sub">nette + primes + km SCI</div></td>
+                <td class="num"><strong>${euro(values.total)}</strong><div class="table-sub">nette de base + primes nettes + km SCI</div></td>
                 <td class="num">${Number(r.heures || 0).toFixed(2)}</td>
                 <td>${adminHtml(`<button class="table-action" onclick="App.openRemuneration('${r.id}')">Detail</button>`)}</td>
               </tr>`;
@@ -2332,9 +2334,11 @@
           <div><small>Km à ma charge</small><strong data-recap="km_perso">0</strong></div>
           <div><small>Déplacements personnels · exclus du total</small><strong data-recap="frais_perso">0.00 EUR</strong></div>
           <div><small>Coût véhicule total estimé · information</small><strong data-recap="cout_deplacements">0.00 EUR</strong></div>
-          <div><small>Primes · ajoutées au compte courant</small><strong data-recap="primes">0.00 EUR</strong></div>
+          <div><small>Primes saisies en brut</small><strong data-recap="primes">0.00 EUR</strong></div>
+          <div><small>Abattement sur primes · 30 %</small><strong data-recap="prime_abattement">0.00 EUR</strong></div>
+          <div><small>Primes nettes ajoutées au compte courant</small><strong data-recap="prime_nette">0.00 EUR</strong></div>
           <div><small>Autres frais · ajoutés seulement si cochés</small><strong data-recap="autres">0.00 EUR</strong></div>
-          <div class="recap-total"><small>Total porté au compte courant = nette de base + primes + km SCI</small><strong data-recap="total">0.00 EUR</strong></div>
+          <div class="recap-total"><small>Total porté au compte courant = nette de base + primes nettes + km SCI</small><strong data-recap="total">0.00 EUR</strong></div>
         </div>
         <label class="notice info"><input type="checkbox" name="autres_frais_inclus_total" value="true" ${r.autres_frais_inclus_total ? "checked" : ""} onchange="App.recalcRemunerationForm(this.form)"> Integrer les autres frais au total</label>
       </section>
@@ -2387,6 +2391,8 @@
     const autresFrais = round2(interventions.reduce((total, line) => total + numberValue(line.autres_frais), 0));
     const primeEdl = round2(primes.reduce((total, line) => total + numberValue(line.prime), 0));
     const primeResponsabilite = numberValue(form.elements.prime_responsabilite.value);
+    const primeBruteTotale = round2(primeEdl + primeResponsabilite);
+    const primeNetteTotale = round2(primeBruteTotale * 0.70);
     const baremeKm = Number(form.elements.bareme_km.value) || 0.636;
     const travel = travelTotals(interventions, baremeKm);
     const { km, fraisKm } = travel;
@@ -2395,11 +2401,10 @@
     const total = round2(
       encaissementsHt * 0.07 * 0.70 +
       km * baremeKm +
-      primeEdl +
-      primeResponsabilite +
+      primeNetteTotale +
       (form.elements.autres_frais_inclus_total.checked ? autresFrais : 0)
     );
-    return { encaissements, interventions, primes, encaissementsHt, heures, ...travel, autresFrais, primeEdl, primeResponsabilite, baremeKm, brute, nette, total };
+    return { encaissements, interventions, primes, encaissementsHt, heures, ...travel, autresFrais, primeEdl, primeResponsabilite, primeBruteTotale, primeNetteTotale, baremeKm, brute, nette, total };
   }
 
   function readForm(form) {
@@ -3120,7 +3125,9 @@
         km_perso: totals.kmPerso.toFixed(1),
         frais_perso: euro(totals.fraisPerso),
         cout_deplacements: euro(totals.coutDeplacements),
-        primes: euro(totals.primeEdl + totals.primeResponsabilite),
+        primes: euro(totals.primeBruteTotale),
+        prime_abattement: euro(round2(totals.primeBruteTotale * 0.30)),
+        prime_nette: euro(totals.primeNetteTotale),
         autres: euro(totals.autresFrais),
         total: euro(totals.total)
       };

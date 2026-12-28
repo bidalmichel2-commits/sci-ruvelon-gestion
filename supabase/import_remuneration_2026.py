@@ -223,7 +223,7 @@ def extract_rows(workbook_path):
             ),
         }
         calculated_total = round(
-            encaissements * 0.07 * 0.70 + km * 0.636 + prime + (other if include_other else 0),
+            encaissements * 0.07 * 0.70 + km * 0.636 + round(prime * 0.70, 2) + (other if include_other else 0),
             2,
         )
         # En 2026, les autres frais sont seulement informatifs : le recapitulatif
@@ -235,7 +235,7 @@ def extract_rows(workbook_path):
             "mois": month_name.title(),
             "source": source_total,
             "calcule": calculated_total,
-            "ecart": round(source_total - calculated_total, 2),
+            "ecart": round(source_total - round(prime * 0.30, 2) - calculated_total, 2),
         })
 
         rows.append({
