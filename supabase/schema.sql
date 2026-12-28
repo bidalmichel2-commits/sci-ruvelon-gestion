@@ -196,11 +196,6 @@ create table if not exists public.remuneration_gerant (
   taux_prime numeric(5,2) not null default 0,
   prime_edl numeric(12,2) not null default 0,
   prime_responsabilite numeric(12,2) not null default 0,
-  km_comptable numeric(10,2) not null default 0,
-  frais_km_comptable numeric(12,2) not null default 0,
-  frais_km_comptable_transmis boolean not null default false,
-  frais_km_comptable_date_transmission date,
-  frais_km_comptable_note text,
   autres_frais numeric(12,2) not null default 0,
   autres_frais_inclus_total boolean not null default false,
   total_compte_courant numeric(12,2) generated always as (
@@ -221,7 +216,6 @@ create table if not exists public.remuneration_gerant (
 create table if not exists public.declarations_comptables_gerant (
   id uuid primary key default gen_random_uuid(),
   annee integer not null unique,
-  km_reels numeric(10,2) not null default 0,
   montant_frais_km numeric(12,2) not null default 0,
   transmis boolean not null default false,
   date_transmission date,

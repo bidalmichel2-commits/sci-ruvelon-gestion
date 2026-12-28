@@ -14,8 +14,7 @@ async function run(viewport) {
   await page.goto(process.argv[2] || "http://127.0.0.1:8790", { waitUntil: "networkidle" });
   await page.getByRole("button", { name: "Mode apercu local" }).click();
   await page.getByRole("button", { name: /Rémunération/ }).click();
-  await page.getByRole("button", { name: /Saisir la déclaration/ }).click();
-  await page.locator('[name="km_reels"]').fill("120");
+  await page.getByRole("button", { name: /frais kilométriques annuels déclarés au comptable/i }).click();
   await page.locator('[name="montant_frais_km"]').fill("56.40");
   await page.locator('[name="date_transmission"]').fill("2026-12-31");
   await page.locator('[name="transmis"]').check();
