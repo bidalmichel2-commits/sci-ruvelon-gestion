@@ -912,19 +912,29 @@
   function tenantLeaseSummary(locataireId) {
     const rows = state.data.baux.filter((b) => b.locataire_id === locataireId && !["Archive", "Resilie"].includes(b.statut));
     const primary = rows.filter((b) => !isSecondaryBail(b));
-    const amountRows = primary.length ? primary : rows;
+    const candidates = primary.length ? primary : rows;
+    // A renewal replaces the prior lease for the same local in this summary.
+    const latestByLocal = new Map();
+    candidates.forEach((b) => {
+      const key = b.local_id || `sans-local:${b.id}`;
+      const previous = latestByLocal.get(key);
+      if (!previous || String(b.date_debut || "").localeCompare(String(previous.date_debut || "")) > 0) {
+        latestByLocal.set(key, b);
+      }
+    });
+    const amountRows = [...latestByLocal.values()];
     const localIds = [...new Set(rows.map((b) => b.local_id).filter(Boolean))];
-    const datesDebut = rows.map((b) => b.date_debut).filter(Boolean).sort();
-    const datesFin = rows.map((b) => b.date_fin).filter(Boolean).sort();
+    const datesDebut = amountRows.map((b) => b.date_debut).filter(Boolean).sort();
+    const datesFin = amountRows.map((b) => b.date_fin).filter(Boolean).sort();
     return {
-      rows,
+      rows: amountRows,
       locaux: localIds.map((id) => localLabel("locaux", id)).filter(Boolean),
       dateDebut: datesDebut[0] || "",
       dateFin: datesFin[datesFin.length - 1] || "",
       loyerHt: sum(amountRows, "loyer_ht"),
       loyerTtc: round2(amountRows.reduce((total, b) => total + loyerFromBail(b.id).loyer_ttc, 0)),
       charges: sum(amountRows, "charges_mensuelles"),
-      renouvellementAuto: rows.some((b) => b.renouvellement_auto)
+      renouvellementAuto: amountRows.some((b) => b.renouvellement_auto)
     };
   }
 
