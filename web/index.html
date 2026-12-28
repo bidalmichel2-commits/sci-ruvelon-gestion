@@ -12,7 +12,7 @@
   <link rel="manifest" href="./manifest.webmanifest?v=9">
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
-  <link rel="stylesheet" href="./styles.css?v=27">
+  <link rel="stylesheet" href="./styles.css?v=29">
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="./config.js"></script>
 </head>
@@ -57,6 +57,7 @@
       <nav class="app-nav" aria-label="Navigation principale">
         <button data-route="espace-locataire" hidden><span>◎</span><strong>Mon espace</strong></button>
         <button data-route="dashboard" class="active"><span>⌂</span><strong>Tableau de bord</strong></button>
+        <button data-route="synthese-annuelle"><span aria-hidden="true">▤</span><strong>Synthèse annuelle</strong></button>
         <button data-route="pointage"><span>€</span><strong>Pointage MEG</strong></button>
         <button data-route="locaux"><span>▦</span><strong>Locaux</strong></button>
         <button data-route="locataires"><span>◎</span><strong>Locataires</strong></button>
@@ -99,6 +100,6 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script src="./app.js?v=56"></script>
+  <script src="./app.js?v=58"></script>
 </body>
 </html>

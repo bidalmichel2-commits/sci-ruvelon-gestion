@@ -56,6 +56,7 @@
     propertyTaxesLoading: false,
     propertyTaxesError: "",
     propertyTaxYear: String(new Date().getFullYear()),
+    annualSummaryLoading: false,
     users: [],
     usersLoading: false,
     usersError: "",
@@ -440,6 +441,7 @@
     const screen = $("#screen");
     if (state.route === "espace-locataire") screen.innerHTML = renderTenantDetail();
     if (state.route === "dashboard") screen.innerHTML = renderDashboard();
+    if (state.route === "synthese-annuelle") screen.innerHTML = renderAnnualSummary();
     if (state.route === "pointage") screen.innerHTML = renderPointage();
     if (state.route === "locaux") screen.innerHTML = state.localDetailId ? renderLocalDetail() : renderLocaux();
     if (state.route === "locataires") screen.innerHTML = state.tenantDetailId ? renderTenantDetail() : renderLocataires();
@@ -624,6 +626,156 @@
         ${renderBauxAlertPanel(baux)}
       </div>
     `;
+  }
+
+  function annualRentTotals(year) {
+    let rentExpected = 0, rentActual = 0, chargesExpected = 0, chargesActual = 0;
+    const activeLeases = state.data.baux.filter(b => b.date_debut && b.date_debut <= `${year}-12-31` && (!b.date_fin || b.date_fin >= `${year}-01-01`));
+    for (let month = 1; month <= 12; month++) {
+      const monthKey = `${year}-${String(month).padStart(2, "0")}`;
+      const start = `${monthKey}-01`;
+      const end = monthEndDate(monthKey);
+      const pointageRows = state.data.loyers_mensuels.filter(row => String(row.mois).slice(0, 7) === monthKey);
+      const coveredLeases = new Set();
+      for (const row of pointageRows) {
+        const rent = Number(row.loyer_ht) || 0;
+        const charges = Number(row.charges_mensuelles) || 0;
+        const due = Number(row.total_attendu) || Number(row.loyer_ttc) + charges;
+        const paidRatio = due > 0 ? Math.max(0, Math.min(1, (Number(row.total_paye) || 0) / due)) : 0;
+        rentExpected += rent;
+        rentActual += rent * paidRatio;
+        chargesExpected += charges;
+        chargesActual += charges * paidRatio;
+        if (row.bail_id) coveredLeases.add(row.bail_id);
+        else if (row.locataire_id || row.local_id) coveredLeases.add(`${row.locataire_id || ""}|${row.local_id || ""}`);
+      }
+      for (const bail of activeLeases) {
+        if (bail.date_debut > end || (bail.date_fin && bail.date_fin < start)) continue;
+        if (coveredLeases.has(bail.id) || coveredLeases.has(`${bail.locataire_id || ""}|${bail.local_id || ""}`)) continue;
+        rentExpected += Number(bail.loyer_ht) || 0;
+        chargesExpected += Number(bail.charges_mensuelles) || 0;
+      }
+    }
+    return {rentExpected:round2(rentExpected),rentActual:round2(rentActual),chargesExpected:round2(chargesExpected),chargesActual:round2(chargesActual)};
+  }
+
+  function annualSavedLedgerTotals(kind, year) {
+    const record = annualByYear(kind).get(year);
+    const posts = Object.values(record?.posts || {});
+    const read = (field) => {
+      const values = posts.map(post => post[field]).filter(value => typeof value === "number" && Number.isFinite(value));
+      return values.length ? round2(values.reduce((total,value)=>total+value,0)) : null;
+    };
+    let forecast = read("prevision");
+    let actual = read("reel");
+    if (kind === "entretien") {
+      const forecastTtc = posts.map(post=>maintenanceTtc(post.prevision,post.prevision_ttc)).filter(Number.isFinite);
+      const actualTtc = posts.map(post=>maintenanceTtc(post.reel,post.reel_ttc)).filter(Number.isFinite);
+      forecast = forecastTtc.length ? round2(forecastTtc.reduce((total,value)=>total+value,0)) : null;
+      actual = actualTtc.length ? round2(actualTtc.reduce((total,value)=>total+value,0)) : null;
+    }
+    if (kind === "energie") {
+      const extras = (state.annualLedgers.energie.entries || []).filter(row=>Number(reportDetails(row).annee)===year)
+        .reduce((total,row)=>total+(Number(reportDetails(row).montant_ttc)||0),0);
+      if (extras) actual = round2((actual || 0) + extras);
+    }
+    return {forecast,actual};
+  }
+
+  function annualWorkTotals(year) {
+    let forecast = 0, actual = 0;
+    let hasForecast = false, hasActual = false;
+    for (const row of state.data.travaux) {
+      const details = travauxDetails(row);
+      if (details.rubrique === "entretien" || details.rubrique === "etude") continue;
+      const cancelled = /^X\s*-|abandonn|reporté/i.test(row.statut || "");
+      const plannedYear = Number(details.annee) || Number(String(row.date_prevue || "").slice(0,4));
+      const actualYear = Number(String(row.date_realisation || details.date_document || "").slice(0,4)) || plannedYear;
+      const estimate = Number(row.montant_estime) || Number(details.devis_ht) || 0;
+      if (!cancelled && plannedYear === year && estimate > 0) {
+        const cost = travauxTtc(row,"estime",estimate);
+        if (cost != null) { forecast += cost; hasForecast = true; }
+      }
+      const realHt = Number(row.montant_reel) || 0;
+      if (actualYear === year && realHt > 0) {
+        const cost = travauxTtc(row,"reel",realHt);
+        if (cost != null) { actual += cost; hasActual = true; }
+      }
+    }
+    return {forecast:hasForecast?round2(forecast):null,actual:hasActual?round2(actual):null};
+  }
+
+  function annualPropertyTaxTotals(year) {
+    const bill = state.propertyTaxBills.find(row=>Number(propertyTaxDetails(row).annee)===year);
+    const details = bill ? propertyTaxDetails(bill) : {};
+    const total = Number(details.montant_total);
+    const allocations = state.propertyTaxes.filter(row=>Number(propertyTaxDetails(row).annee)===year);
+    const allocationAmount = row => {
+      const d = propertyTaxDetails(row);
+      const explicitTtc = Number(d.montant_ttc);
+      return d.montant_ttc != null && Number.isFinite(explicitTtc) ? explicitTtc : round2((Number(d.montant_ht ?? d.montant) || 0) + (Number(d.montant_tva ?? d.tva) || 0));
+    };
+    const allocated = allocations.reduce((sum,row)=>sum+allocationAmount(row),0);
+    const paidBack = allocations.filter(row=>propertyTaxDetails(row).statut==="Payé" || propertyTaxDetails(row).payee_preneur || propertyTaxDetails(row).acquittee)
+      .reduce((sum,row)=>sum+allocationAmount(row),0);
+    return {
+      sci:{forecast:Number.isFinite(total)?total:null,actual:details.acquittee_sci && Number.isFinite(total)?total:null},
+      recovered:{forecast:allocations.length?round2(allocated):null,actual:allocations.length?round2(paidBack):null}
+    };
+  }
+
+  function renderAnnualSummary() {
+    setTitle("Synthèse annuelle");
+    if (state.annualSummaryLoading) return '<div class="desktop-wrap"><div class="empty">Chargement de la synthèse annuelle…</div></div>';
+    const year = Number(state.year) || new Date().getFullYear();
+    const rent = annualRentTotals(year);
+    const energy = annualSavedLedgerTotals("energie",year);
+    const maintenance = annualSavedLedgerTotals("entretien",year);
+    const works = annualWorkTotals(year);
+    const taxes = annualPropertyTaxTotals(year);
+    const rows = [
+      {group:"Revenus",label:"Loyers hors charges",basis:"HT",forecast:rent.rentExpected,actual:rent.rentActual},
+      {group:"Revenus",label:"Provisions de charges encaissées",basis:"selon pointage",forecast:rent.chargesExpected,actual:rent.chargesActual},
+      {group:"Revenus",label:"Taxe foncière refacturée aux preneurs",basis:"TTC",forecast:taxes.recovered.forecast,actual:taxes.recovered.actual},
+      {group:"Dépenses",label:"Énergie",basis:"TTC",forecast:energy.forecast,actual:energy.actual},
+      {group:"Dépenses",label:"Entretien récurrent",basis:"TTC",forecast:maintenance.forecast,actual:maintenance.actual},
+      {group:"Dépenses",label:"Travaux du bâtiment",basis:"TTC",forecast:works.forecast,actual:works.actual},
+      {group:"Dépenses",label:"Taxe foncière payée par la SCI",basis:"TTC",forecast:taxes.sci.forecast,actual:taxes.sci.actual}
+    ];
+    const knownTotal = (items,field) => {
+      const values = items.map(row=>row[field]).filter(value=>typeof value==="number" && Number.isFinite(value));
+      return values.length ? round2(values.reduce((total,value)=>total+value,0)) : null;
+    };
+    const revenueRows = rows.filter(row=>row.group==="Revenus");
+    const expenseRows = rows.filter(row=>row.group==="Dépenses");
+    const display = value => value == null ? "—" : euro(value);
+    let lastGroup = "";
+    const tableRows = rows.map(row=>{
+      const section = row.group!==lastGroup ? `<tr class="annual-summary-group"><th colspan="5">${row.group}</th></tr>` : "";
+      lastGroup = row.group;
+      const delta = row.forecast == null || row.actual == null ? null : round2(row.actual-row.forecast);
+      return `${section}<tr><td><strong>${row.label}</strong></td><td>${row.basis}</td><td class="num">${display(row.forecast)}</td><td class="num">${display(row.actual)}</td><td class="num">${display(delta)}</td></tr>`;
+    }).join("");
+    const energyError = state.annualLedgers.energie.error;
+    const maintenanceError = state.annualLedgers.entretien.error;
+    const taxError = state.propertyTaxesError;
+    return `<div class="desktop-wrap annual-summary">
+      <div class="toolbar"><label>Année<input type="number" min="2000" max="2100" value="${year}" onchange="App.setYear(this.value)"></label></div>
+      ${(energyError || maintenanceError || taxError) ? `<div class="notice warning">Certaines sources n’ont pas pu être chargées : ${escapeHtml([energyError,maintenanceError,taxError].filter(Boolean).join(" · "))}</div>` : ""}
+      <section class="cards annual-summary-cards">
+        <div class="card"><small>Loyers attendus · HT</small><strong>${display(rent.rentExpected)}</strong></div>
+        <div class="card green"><small>Loyers pointés encaissés · HT</small><strong>${display(rent.rentActual)}</strong></div>
+        <div class="card"><small>Dépenses prévues · TTC</small><strong>${display(knownTotal(expenseRows,"forecast"))}</strong></div>
+        <div class="card orange"><small>Dépenses réelles suivies · TTC</small><strong>${display(knownTotal(expenseRows,"actual"))}</strong></div>
+      </section>
+      <section class="panel annual-summary-panel">
+        <div class="panel-head"><div><h3>Revenus et dépenses · ${year}</h3><div class="table-sub">Prévisionnel, réel saisi et écart · les bases HT/TTC sont précisées par ligne</div></div></div>
+        <div class="table-wrap desktop-table"><table class="data-table"><thead><tr><th>Catégorie</th><th>Base</th><th class="num">Prévisionnel</th><th class="num">Réel</th><th class="num">Écart réel - prévisionnel</th></tr></thead><tbody>${tableRows}</tbody></table></div>
+        <div class="list mobile-list">${rows.map(row=>`<div class="row"><div class="row-title">${row.group} · ${row.label}</div><div class="row-sub">Base : ${row.basis} · Prévision : ${display(row.forecast)} · Réel : ${display(row.actual)}</div></div>`).join("")}</div>
+        <div class="notice info">Les loyers réels proviennent du pointage MEG. Énergie, entretien, travaux et taxe foncière reprennent les montants saisis dans leurs onglets. Les refacturations de taxe sont affichées comme revenus et ne réduisent pas les factures de dépenses. Cette synthèse est un outil de gestion, pas un état comptable officiel.</div>
+      </section>
+      <section class="panel annual-summary-panel"><div class="panel-head"><div><h3>Compte courant du gérant · hors dépenses décaissées</h3><div class="table-sub">Récapitulatif distinct, pour ne pas le confondre avec les charges de la SCI</div></div></div>${(()=>{const monthly=state.data.remuneration_gerant.filter(row=>Number(row.annee)===year).reduce((sum,row)=>sum+(Number(row.total_compte_courant)||0),0);const declared=state.data.declarations_comptables_gerant.find(row=>Number(row.annee)===year);return `<div class="cards"><div class="card"><small>Suivi mensuel</small><strong>${euro(monthly)}</strong></div><div class="card"><small>Frais km déclarés annuellement</small><strong>${euro(declared?.montant_frais_km)}</strong></div><div class="card green"><small>Total inscrit au compte courant</small><strong>${euro(monthly+(Number(declared?.montant_frais_km)||0))}</strong></div></div>`;})()}</section>
+    </div>`;
   }
 
   function renderBauxAlertPanel(rows) {
@@ -2507,6 +2659,12 @@
         state.contributionsLoading = true;
         render();
         return loadContributions().finally(()=>{ state.contributionsLoading = false; if (state.route==="notes") render(); });
+      }
+      if (route === "synthese-annuelle") {
+        state.annualSummaryLoading = true;
+        render();
+        return Promise.all([loadAnnualRecords("energie"),loadAnnualRecords("entretien"),loadPropertyTaxes()])
+          .finally(()=>{ state.annualSummaryLoading = false; if(state.route===route) render(); });
       }
       if (route === "energie" || route === "entretien") return loadAnnualRecords(route);
       if (route === "taxes-foncieres") return loadPropertyTaxes();

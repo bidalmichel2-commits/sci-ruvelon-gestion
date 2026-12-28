@@ -46,6 +46,13 @@ async function run(viewport) {
   assert.match(recapLabels, /Primes nettes ajoutées au compte courant/);
   assert.match(recapLabels, /Total porté au compte courant = nette de base \+ primes nettes \+ km SCI/);
 
+  await page.getByRole("button", { name: "Annuler" }).click();
+  await page.getByRole("button", { name: "Synthèse annuelle" }).click();
+  await page.getByRole("heading", { name: /Revenus et dépenses/ }).waitFor();
+  assert.match(await page.locator(".annual-summary").innerText(), /Loyers hors charges/);
+  assert.match(await page.locator(".annual-summary").innerText(), /Énergie/);
+  assert.match(await page.locator(".annual-summary").innerText(), /Compte courant du gérant/);
+
   const overflow = await page.locator("#modal-body").evaluate((element) => element.scrollWidth > element.clientWidth + 1);
   assert.equal(overflow, false, `Le formulaire deborde horizontalement en ${viewport.width}px`);
   await browser.close();

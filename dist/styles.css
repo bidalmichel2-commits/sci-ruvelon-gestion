@@ -315,6 +315,12 @@ input:focus, select:focus, textarea:focus { border-color: var(--blue-light); box
 .annual-declaration-card:focus-visible { outline: 3px solid var(--blue-2); outline-offset: 3px; }
 .annual-declaration-card-content { height: 100%; transition: border-color .15s, box-shadow .15s; }
 .annual-declaration-card:hover .annual-declaration-card-content { border-color: var(--blue-2); box-shadow: 0 2px 8px rgba(20, 54, 87, .12); }
+.annual-summary { display: grid; gap: 14px; }
+.annual-summary .toolbar { margin: 0; }
+.annual-summary-cards { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.annual-summary-panel { overflow: hidden; }
+.annual-summary-group th { padding: 11px 12px; background: var(--blue-bg); color: var(--blue); text-align: left; }
+.annual-summary .data-table { min-width: 720px; }
 
 .card.green { border-left-color: var(--green); }
 .card.orange { border-left-color: var(--orange); }
