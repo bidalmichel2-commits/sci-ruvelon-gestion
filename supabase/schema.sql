@@ -208,13 +208,24 @@ create table if not exists public.remuneration_gerant (
       encaissements_ht * 0.07 * 0.70
       + km * bareme_km
       + round((prime_edl + prime_responsabilite) * 0.70, 2)
-      + frais_km_comptable
       + case when autres_frais_inclus_total then autres_frais else 0 end,
       2
     )
   ) stored,
   note_prime text,
   observations text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.declarations_comptables_gerant (
+  id uuid primary key default gen_random_uuid(),
+  annee integer not null unique,
+  km_reels numeric(10,2) not null default 0,
+  montant_frais_km numeric(12,2) not null default 0,
+  transmis boolean not null default false,
+  date_transmission date,
+  reference text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -338,6 +349,7 @@ alter table public.loyers_mensuels enable row level security;
 alter table public.paiements enable row level security;
 alter table public.travaux enable row level security;
 alter table public.remuneration_gerant enable row level security;
+alter table public.declarations_comptables_gerant enable row level security;
 alter table public.documents enable row level security;
 
 do $$
@@ -375,7 +387,7 @@ declare
 begin
   foreach t in array array[
     'locaux', 'locataires', 'baux', 'loyers_mensuels',
-    'paiements', 'travaux', 'remuneration_gerant', 'documents'
+    'paiements', 'travaux', 'remuneration_gerant', 'declarations_comptables_gerant', 'documents'
   ]
   loop
     if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = t and policyname = t || '_select') then
