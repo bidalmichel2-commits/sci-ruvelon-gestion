@@ -120,6 +120,7 @@
       r.solde = money(r.total_attendu - r.total_paye);
       r.paiement_controle = r.total_attendu > 0 && r.total_paye >= r.total_attendu ? true : !!r.paiement_controle;
       r.statut = r.solde <= 0 && r.total_attendu > 0 ? "Paye" : "A suivre";
+      r.origine_pointage = r.origine_pointage === "excel" ? "excel" : "logiciel";
     }
     if (table === "remuneration_gerant") {
       r.annee = Number(r.annee || String(r.mois || "").slice(0, 4) || state.year);
@@ -630,6 +631,7 @@
 
   function annualRentTotals(year) {
     let rentExpected = 0, rentActual = 0, chargesExpected = 0, chargesActual = 0;
+    let paidInSoftwareTtc = 0, paidFromExcelTtc = 0;
     const activeLeases = state.data.baux.filter(b => b.date_debut && b.date_debut <= `${year}-12-31` && (!b.date_fin || b.date_fin >= `${year}-01-01`));
     for (let month = 1; month <= 12; month++) {
       const monthKey = `${year}-${String(month).padStart(2, "0")}`;
@@ -641,11 +643,14 @@
         const rent = Number(row.loyer_ht) || 0;
         const charges = Number(row.charges_mensuelles) || 0;
         const due = Number(row.total_attendu) || Number(row.loyer_ttc) + charges;
-        const paidRatio = due > 0 ? Math.max(0, Math.min(1, (Number(row.total_paye) || 0) / due)) : 0;
+        const paid = Math.min(due, Math.max(0, Number(row.total_paye) || 0));
+        const paidRatio = due > 0 ? paid / due : 0;
         rentExpected += rent;
         rentActual += rent * paidRatio;
         chargesExpected += charges;
         chargesActual += charges * paidRatio;
+        if (row.origine_pointage === "excel") paidFromExcelTtc += paid;
+        else paidInSoftwareTtc += paid;
         if (row.bail_id) coveredLeases.add(row.bail_id);
         else if (row.locataire_id || row.local_id) coveredLeases.add(`${row.locataire_id || ""}|${row.local_id || ""}`);
       }
@@ -656,7 +661,7 @@
         chargesExpected += Number(bail.charges_mensuelles) || 0;
       }
     }
-    return {rentExpected:round2(rentExpected),rentActual:round2(rentActual),chargesExpected:round2(chargesExpected),chargesActual:round2(chargesActual)};
+    return {rentExpected:round2(rentExpected),rentActual:round2(rentActual),chargesExpected:round2(chargesExpected),chargesActual:round2(chargesActual),paidInSoftwareTtc:round2(paidInSoftwareTtc),paidFromExcelTtc:round2(paidFromExcelTtc)};
   }
 
   function annualSavedLedgerTotals(kind, year) {
@@ -765,6 +770,8 @@
       <section class="cards annual-summary-cards">
         <div class="card"><small>Loyers attendus · HT</small><strong>${display(rent.rentExpected)}</strong></div>
         <div class="card green"><small>Loyers pointés encaissés · HT</small><strong>${display(rent.rentActual)}</strong></div>
+        <div class="card"><small>Payé pointé dans le logiciel · TTC</small><strong>${display(rent.paidInSoftwareTtc)}</strong></div>
+        <div class="card"><small>Payé déclaré avant le logiciel · Excel · TTC</small><strong>${display(rent.paidFromExcelTtc)}</strong></div>
         <div class="card"><small>Dépenses prévues · TTC</small><strong>${display(knownTotal(expenseRows,"forecast"))}</strong></div>
         <div class="card orange"><small>Dépenses réelles suivies · TTC</small><strong>${display(knownTotal(expenseRows,"actual"))}</strong></div>
       </section>
@@ -772,7 +779,7 @@
         <div class="panel-head"><div><h3>Revenus et dépenses · ${year}</h3><div class="table-sub">Prévisionnel, réel saisi et écart · les bases HT/TTC sont précisées par ligne</div></div></div>
         <div class="table-wrap desktop-table"><table class="data-table"><thead><tr><th>Catégorie</th><th>Base</th><th class="num">Prévisionnel</th><th class="num">Réel</th><th class="num">Écart réel - prévisionnel</th></tr></thead><tbody>${tableRows}</tbody></table></div>
         <div class="list mobile-list">${rows.map(row=>`<div class="row"><div class="row-title">${row.group} · ${row.label}</div><div class="row-sub">Base : ${row.basis} · Prévision : ${display(row.forecast)} · Réel : ${display(row.actual)}</div></div>`).join("")}</div>
-        <div class="notice info">Les loyers réels proviennent du pointage MEG. Énergie, entretien, travaux et taxe foncière reprennent les montants saisis dans leurs onglets. Les refacturations de taxe sont affichées comme revenus et ne réduisent pas les factures de dépenses. Cette synthèse est un outil de gestion, pas un état comptable officiel.</div>
+        <div class="notice info">Les paiements sont séparés selon leur origine : pointage réalisé dans le logiciel ou historique repris du fichier Excel. Les loyers HT encaissés restent calculés au prorata du total TTC payé. Énergie, entretien, travaux et taxe foncière reprennent les montants saisis dans leurs onglets. Cette synthèse est un outil de gestion, pas un état comptable officiel.</div>
       </section>
       <section class="panel annual-summary-panel"><div class="panel-head"><div><h3>Compte courant du gérant · hors dépenses décaissées</h3><div class="table-sub">Récapitulatif distinct, pour ne pas le confondre avec les charges de la SCI</div></div></div>${(()=>{const monthly=state.data.remuneration_gerant.filter(row=>Number(row.annee)===year).reduce((sum,row)=>sum+(Number(row.total_compte_courant)||0),0);const declared=state.data.declarations_comptables_gerant.find(row=>Number(row.annee)===year);return `<div class="cards"><div class="card"><small>Suivi mensuel</small><strong>${euro(monthly)}</strong></div><div class="card"><small>Frais km déclarés annuellement</small><strong>${euro(declared?.montant_frais_km)}</strong></div><div class="card green"><small>Total inscrit au compte courant</small><strong>${euro(monthly+(Number(declared?.montant_frais_km)||0))}</strong></div></div>`;})()}</section>
     </div>`;
@@ -825,7 +832,7 @@
         <div class="row-main">
           <div>
             <div class="row-title">${escapeHtml(locataire)}</div>
-            <div class="row-sub">${escapeHtml(local)} - HT ${euro(l.loyer_ht)} - charges ${euro(l.charges_mensuelles)}</div>
+          <div class="row-sub">${escapeHtml(local)} - HT ${euro(l.loyer_ht)} - charges ${euro(l.charges_mensuelles)} · ${l.origine_pointage === "excel" ? "Historique Excel" : "Pointé dans le logiciel"}</div>
           </div>
           <div class="row-amount">${euro(l.total_attendu)}<div class="row-sub">paye ${euro(l.total_paye)}</div></div>
         </div>
@@ -3368,6 +3375,7 @@
         { type: "hidden", name: "id", value: r.id || "" },
         { type: "hidden", name: "tva_taux", value: tvaTaux },
         { type: "date", name: "mois", label: "Mois", value: r.mois || monthDate(state.month) },
+        { type: "select", name: "origine_pointage", label: "Origine du pointage", value: r.origine_pointage || "logiciel", options: [{ value: "logiciel", label: "Pointé dans le logiciel" }, { value: "excel", label: "Déclaré payé dans l’ancien suivi Excel" }] },
         { type: "select", name: "bail_id", label: "Bail actif", value: r.bail_id, options: bailOptions("Choisir un bail"), onchange: "App.fillLoyerFromBail(this.value, this.form)" },
         { type: "select", name: "local_id", label: "Local", value: r.local_id, options: options("locaux", "Choisir") },
         { type: "select", name: "locataire_id", label: "Locataire", value: r.locataire_id, options: options("locataires", "Choisir") },
