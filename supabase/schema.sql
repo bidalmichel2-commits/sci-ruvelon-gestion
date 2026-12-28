@@ -196,6 +196,11 @@ create table if not exists public.remuneration_gerant (
   taux_prime numeric(5,2) not null default 0,
   prime_edl numeric(12,2) not null default 0,
   prime_responsabilite numeric(12,2) not null default 0,
+  km_comptable numeric(10,2) not null default 0,
+  frais_km_comptable numeric(12,2) not null default 0,
+  frais_km_comptable_transmis boolean not null default false,
+  frais_km_comptable_date_transmission date,
+  frais_km_comptable_note text,
   autres_frais numeric(12,2) not null default 0,
   autres_frais_inclus_total boolean not null default false,
   total_compte_courant numeric(12,2) generated always as (
@@ -203,6 +208,7 @@ create table if not exists public.remuneration_gerant (
       encaissements_ht * 0.07 * 0.70
       + km * bareme_km
       + round((prime_edl + prime_responsabilite) * 0.70, 2)
+      + frais_km_comptable
       + case when autres_frais_inclus_total then autres_frais else 0 end,
       2
     )

@@ -23,6 +23,8 @@ async function run(viewport) {
   await page.locator('[data-detail-kind="interventions"] .intervention-extra summary').first().click();
   await page.locator('[data-detail-kind="interventions"] [data-field="autres_frais"]').first().fill("25");
   await page.locator('[data-detail-kind="primes"] [data-field="loyer_reference"]').first().fill("400");
+  await page.locator('[name="km_comptable"]').fill("120");
+  await page.locator('[name="frais_km_comptable"]').fill("56.40");
 
   assert.equal(await page.locator('[data-recap="encaissements"]').innerText(), "1000.00 EUR");
   assert.equal(await page.locator('[data-recap="nette"]').innerText(), "49.00 EUR");
@@ -30,12 +32,14 @@ async function run(viewport) {
   assert.equal(await page.locator('[data-recap="primes"]').innerText(), "400.00 EUR");
   assert.equal(await page.locator('[data-recap="prime_abattement"]').innerText(), "120.00 EUR");
   assert.equal(await page.locator('[data-recap="prime_nette"]').innerText(), "280.00 EUR");
+  assert.equal(await page.locator('[data-recap="frais_km_comptable"]').innerText(), "56.40 EUR");
   assert.equal(await page.locator('[data-recap="autres"]').innerText(), "25.00 EUR");
-  assert.equal(await page.locator('[data-recap="total"]').innerText(), "335.36 EUR");
+  assert.equal(await page.locator('[data-recap="total"]').innerText(), "391.76 EUR");
   const recapLabels = await page.locator(".recap-section").innerText();
   assert.match(recapLabels, /Nette de base après abattement · hors primes et km/);
   assert.match(recapLabels, /Frais km remboursés par la SCI · inclus au total/);
   assert.match(recapLabels, /Primes nettes ajoutées au compte courant/);
+  assert.match(recapLabels, /Frais km réels déclarés · compte courant/);
   assert.match(recapLabels, /Total porté au compte courant = nette de base \+ primes nettes \+ km SCI/);
 
   const overflow = await page.locator("#modal-body").evaluate((element) => element.scrollWidth > element.clientWidth + 1);

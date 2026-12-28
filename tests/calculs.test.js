@@ -22,7 +22,7 @@ function loyerMensuel({ loyerHt, tvaPct, charges, totalPaye }) {
   };
 }
 
-function remunerationGerant({ encaissementsHt, km, baremeKm, primeEdl, primeResponsabilite, autresFrais, autresFraisInclus }) {
+function remunerationGerant({ encaissementsHt, km, baremeKm, primeEdl, primeResponsabilite, fraisKmComptable = 0, autresFrais, autresFraisInclus }) {
   const remunerationBrute = money(encaissementsHt * 0.07);
   const remunerationNette = money(encaissementsHt * 0.07 * 0.70);
   const fraisKm = money(km * baremeKm);
@@ -34,6 +34,7 @@ function remunerationGerant({ encaissementsHt, km, baremeKm, primeEdl, primeResp
       encaissementsHt * 0.07 * 0.70 +
       km * baremeKm +
       money((money(primeEdl) + money(primeResponsabilite)) * 0.70) +
+      money(fraisKmComptable) +
       (autresFraisInclus ? money(autresFrais) : 0)
     )
   };
@@ -53,7 +54,7 @@ function bailActifDansMois({ dateDebut, dateFin, mois }) {
   return dateDebut <= dernierJour && (!dateFin || dateFin >= premierJour);
 }
 
-function remunerationDetail({ encaissements, interventions, primes, primeResponsabilite = 0, autresFraisInclus = false }) {
+function remunerationDetail({ encaissements, interventions, primes, primeResponsabilite = 0, fraisKmComptable = 0, autresFraisInclus = false }) {
   const encaissementsHt = money(encaissements.reduce((total, row) => total + money(row.encaissementHt), 0));
   const heures = money(interventions.reduce((total, row) => total + money(row.heures), 0));
   const km = money(interventions.reduce((total, row) => total + money(row.km), 0));
@@ -65,7 +66,7 @@ function remunerationDetail({ encaissements, interventions, primes, primeRespons
     km,
     autresFrais,
     primeEdl,
-    total: money(encaissementsHt * 0.07 * 0.70 + km * 0.636 + money((primeEdl + primeResponsabilite) * 0.70) + (autresFraisInclus ? autresFrais : 0))
+    total: money(encaissementsHt * 0.07 * 0.70 + km * 0.636 + money((primeEdl + primeResponsabilite) * 0.70) + money(fraisKmComptable) + (autresFraisInclus ? autresFrais : 0))
   };
 }
 
@@ -112,6 +113,16 @@ const remunerationAvecAutresFrais = remunerationGerant({
 });
 
 assert.equal(remunerationAvecAutresFrais.totalCompteCourant, 893.6);
+assert.equal(remunerationGerant({
+  encaissementsHt: 10000,
+  km: 100,
+  baremeKm: 0.636,
+  primeEdl: 400,
+  primeResponsabilite: 50,
+  fraisKmComptable: 123.45,
+  autresFrais: 25,
+  autresFraisInclus: false
+}).totalCompteCourant, 992.05);
 
 assert.equal(niveauAlerteBail(-1), "expired");
 assert.equal(niveauAlerteBail(92), "three");

@@ -125,10 +125,12 @@
       r.remuneration_brute_7pc = round2((Number(r.encaissements_ht) || 0) * 0.07);
       r.remuneration_apres_abattement = round2((Number(r.encaissements_ht) || 0) * 0.07 * 0.70);
       r.frais_km = round2((Number(r.km) || 0) * (Number(r.bareme_km) || 0.636));
+      r.frais_km_comptable = round2(Number(r.frais_km_comptable) || 0);
       r.total_compte_courant = round2(
         (Number(r.encaissements_ht) || 0) * 0.07 * 0.70 +
         (Number(r.km) || 0) * (Number(r.bareme_km) || 0.636) +
         ((Number(r.prime_edl) || 0) + (Number(r.prime_responsabilite) || 0)) * 0.70 +
+        r.frais_km_comptable +
         (r.autres_frais_inclus_total ? (Number(r.autres_frais) || 0) : 0)
       );
     }
@@ -1978,6 +1980,7 @@
       primesBrutes,
       primes: round2(primesBrutes * 0.70),
       fraisKm: Number(row.frais_km) || round2((Number(row.km) || 0) * (Number(row.bareme_km) || 0.636)),
+      fraisKmComptable: Number(row.frais_km_comptable) || 0,
       total: Number(row.total_compte_courant) || 0
     };
   }
@@ -2046,6 +2049,7 @@
     const primesBrutes = round2(sum(rows, "prime_edl") + sum(rows, "prime_responsabilite"));
     const primes = round2(primesBrutes * 0.70);
     const fraisKm = sum(rows, "frais_km");
+    const fraisKmComptable = sum(rows, "frais_km_comptable");
     const heures = sum(rows, "heures");
     const autres = sum(rows, "autres_frais");
     const perso = round2(rows.reduce((s, r) => s + savedTravel(r).fraisPerso, 0));
@@ -2059,15 +2063,16 @@
           <div class="card"><small>Rémunération nette de base · hors primes et km</small><strong>${euro(net)}</strong><span>70 % de la rémunération brute</span></div>
           <div class="card"><small>Primes nettes après abattement de 30 %</small><strong>${euro(primes)}</strong><span>Brut : ${euro(primesBrutes)}</span></div>
           <div class="card"><small>Frais km SCI ajoutés au compte courant</small><strong>${euro(fraisKm)}</strong></div>
+          <div class="card"><small>Frais km réels déclarés au comptable</small><strong>${euro(fraisKmComptable)}</strong><span>Imputés au compte courant associé</span></div>
           <div class="card orange"><small>Déplacements à ma charge · 0,47 €/km</small><strong>${euro(perso)}</strong><span>${kmPerso.toFixed(1)} km à ma charge</span></div>
           <div class="card"><small>Heures</small><strong>${heures.toFixed(2)}</strong></div>
           <div class="card green"><small>Total inscrit au compte courant</small><strong>${euro(total)}</strong><span>Nette de base + primes + frais km SCI${rows.some(r=>r.autres_frais_inclus_total) ? " + autres frais cochés" : ""}</span></div>
         </div>
-        <div class="notice info remuneration-explanation"><strong>À lire :</strong> l’abattement de 30 % s’applique à la rémunération de base et aux primes. Les primes sont saisies en brut, puis 70 % sont ajoutés au compte courant. Les frais km SCI s’ajoutent ensuite ; les déplacements personnels à 0,47 €/km restent à votre charge. Les autres frais ne sont ajoutés que si leur case est cochée.</div>
+        <div class="notice info remuneration-explanation"><strong>À lire :</strong> ce suivi de gestion convenu avec Matthieu est distinct de la déclaration réelle au comptable. Le montant réel de frais km déclaré au comptable est saisi séparément et imputé au compte courant associé ; veillez à ne pas y reporter un montant déjà comptabilisé dans les frais km SCI.</div>
         ${String(state.year) === "2026" && autres ? `<div class="notice info">Autres frais 2026 : ${euro(autres)} indiques pour memoire et exclus du compte courant.</div>` : ""}
         <div class="table-wrap desktop-table remuneration-table">
           <table class="data-table">
-            <thead><tr><th>Mois</th><th class="num">HT encaissé</th><th class="num">Brute 7 %</th><th class="num">Nette de base</th><th class="num">Primes nettes</th><th class="num">Frais km SCI ajoutés</th><th class="num">Autres frais</th><th class="num">Total compte courant</th><th class="num">Heures</th><th></th></tr></thead>
+            <thead><tr><th>Mois</th><th class="num">HT encaissé</th><th class="num">Brute 7 %</th><th class="num">Nette de base</th><th class="num">Primes nettes</th><th class="num">Frais km SCI</th><th class="num">Km réels comptable</th><th class="num">Autres frais</th><th class="num">Total compte courant</th><th class="num">Heures</th><th></th></tr></thead>
             <tbody>${rows.map((r) => {
               const values = remunerationMonthValues(r);
               return `<tr>
@@ -2077,20 +2082,21 @@
                 <td class="num">${euro(values.net)}<div class="table-sub">hors primes et km</div></td>
                 <td class="num">${euro(values.primes)}<div class="table-sub">Brut ${euro(values.primesBrutes)} · abattement 30 %</div></td>
                 <td class="num">${euro(values.fraisKm)}<div class="table-sub">À ma charge : ${savedTravel(r).kmPerso.toFixed(1)} km · ${euro(savedTravel(r).fraisPerso)}</div></td>
+                <td class="num">${euro(values.fraisKmComptable)}<div class="table-sub">${r.frais_km_comptable_transmis ? `Transmis le ${fmtDate(r.frais_km_comptable_date_transmission)}` : "À déclarer / vérifier"}</div></td>
                 <td class="num">${euro(r.autres_frais)}<div class="table-sub">${r.autres_frais_inclus_total ? "inclus" : "hors total"}</div></td>
-                <td class="num"><strong>${euro(values.total)}</strong><div class="table-sub">nette de base + primes nettes + km SCI</div></td>
+                <td class="num"><strong>${euro(values.total)}</strong><div class="table-sub">nette + primes + frais km déclarés</div></td>
                 <td class="num">${Number(r.heures || 0).toFixed(2)}</td>
                 <td>${adminHtml(`<button class="table-action" onclick="App.openRemuneration('${r.id}')">Detail</button>`)}</td>
               </tr>`;
             }).join("")}</tbody>
-            ${rows.length ? `<tfoot><tr><th>Total ${escapeHtml(state.year)}</th><th class="num">${euro(ht)}</th><th></th><th class="num">${euro(net)}</th><th class="num">${euro(primes)}</th><th class="num">${euro(fraisKm)}</th><th class="num">${euro(autres)}</th><th class="num">${euro(total)}</th><th class="num">${heures.toFixed(2)}</th><th></th></tr></tfoot>` : ""}
+            ${rows.length ? `<tfoot><tr><th>Total ${escapeHtml(state.year)}</th><th class="num">${euro(ht)}</th><th></th><th class="num">${euro(net)}</th><th class="num">${euro(primes)}</th><th class="num">${euro(fraisKm)}</th><th class="num">${euro(fraisKmComptable)}</th><th class="num">${euro(autres)}</th><th class="num">${euro(total)}</th><th class="num">${heures.toFixed(2)}</th><th></th></tr></tfoot>` : ""}
           </table>
         </div>
         <div class="list mobile-list">${rows.length ? rows.map((r) => {
           const values = remunerationMonthValues(r);
           return `<div class="row">
             <div class="row-main"><div><div class="row-title">${escapeHtml(monthLabel(r.mois))}</div><div class="row-sub">HT ${euro(r.encaissements_ht)} - ${Number(r.heures || 0).toFixed(2)} h</div></div><div class="row-amount">${euro(values.total)}</div></div>
-            <div class="chips"><span class="chip">Nette ${euro(values.net)}</span><span class="chip">Primes ${euro(values.primes)}</span><span class="chip">Km ${Number(r.km) || 0}</span><span class="chip ${r.autres_frais_inclus_total ? "orange" : ""}">Autres ${euro(r.autres_frais)}</span></div>
+            <div class="chips"><span class="chip">Nette ${euro(values.net)}</span><span class="chip">Primes ${euro(values.primes)}</span><span class="chip">Km SCI ${Number(r.km) || 0}</span><span class="chip">Km comptable ${euro(values.fraisKmComptable)}</span><span class="chip ${r.autres_frais_inclus_total ? "orange" : ""}">Autres ${euro(r.autres_frais)}</span></div>
             <div class="row-sub">À ma charge : ${savedTravel(r).kmPerso.toFixed(1)} km · ${euro(savedTravel(r).fraisPerso)} (0,47 €/km)</div>
             ${adminHtml(`<div class="actions"><button onclick="App.openRemuneration('${r.id}')">Ouvrir le detail</button></div>`)}
           </div>`;
@@ -2320,8 +2326,20 @@
         <div class="detail-list" data-detail-list="primes">${primes.map((line) => remunerationLineHtml("primes", line)).join("")}</div>
       </section>
 
+      <section class="detail-section accounting-km-section">
+        <div class="detail-section-head"><div><span>4</span><h4>Déclaration réelle au comptable</h4></div></div>
+        <div class="notice info">Saisir ici le montant réel de frais kilométriques communiqué au comptable. Il est ajouté au compte courant associé séparément du forfait de gestion ci-dessus.</div>
+        <div class="detail-month-head">
+          <label>Kilomètres réels justifiés<input type="number" step="0.1" min="0" name="km_comptable" value="${escapeHtml(r.km_comptable || 0)}"></label>
+          <label>Frais km déclarés (€)<input type="number" step="0.01" min="0" name="frais_km_comptable" value="${escapeHtml(r.frais_km_comptable || 0)}" oninput="App.recalcRemunerationForm(this.form)"></label>
+          <label>Date de transmission<input type="date" name="frais_km_comptable_date_transmission" value="${escapeHtml(r.frais_km_comptable_date_transmission || "")}"></label>
+          <label class="intervention-billing">Transmis au comptable<span class="intervention-check"><input type="checkbox" name="frais_km_comptable_transmis" ${r.frais_km_comptable_transmis ? "checked" : ""}></span></label>
+        </div>
+        <label>Référence / observation comptable<input name="frais_km_comptable_note" value="${escapeHtml(r.frais_km_comptable_note || "")}" placeholder="Période, justificatif ou note pour le comptable"></label>
+      </section>
+
       <section class="detail-section recap-section">
-        <div class="detail-section-head"><div><span>4</span><h4>Recapitulatif automatique</h4></div></div>
+        <div class="detail-section-head"><div><span>5</span><h4>Recapitulatif automatique</h4></div></div>
         <div class="recap-grid">
           <div><small>Encaissements HT</small><strong data-recap="encaissements">0.00 EUR</strong></div>
           <div><small>Total loyers HT du mois</small><strong data-recap="factures_ht">0.00 EUR</strong></div>
@@ -2329,6 +2347,7 @@
           <div><small>Nette de base après abattement · hors primes et km</small><strong data-recap="nette">0.00 EUR</strong></div>
           <div><small>Heures</small><strong data-recap="heures">0.00</strong></div>
           <div><small>Frais km remboursés par la SCI · inclus au total</small><strong data-recap="frais_km">0.00 EUR</strong></div>
+          <div><small>Frais km réels déclarés · compte courant</small><strong data-recap="frais_km_comptable">0.00 EUR</strong></div>
           <div><small>Km aller-retour totaux</small><strong data-recap="km_total">0</strong></div>
           <div><small>Km facturables SCI</small><strong data-recap="km_sci">0</strong></div>
           <div><small>Km à ma charge</small><strong data-recap="km_perso">0</strong></div>
@@ -2338,13 +2357,13 @@
           <div><small>Abattement sur primes · 30 %</small><strong data-recap="prime_abattement">0.00 EUR</strong></div>
           <div><small>Primes nettes ajoutées au compte courant</small><strong data-recap="prime_nette">0.00 EUR</strong></div>
           <div><small>Autres frais · ajoutés seulement si cochés</small><strong data-recap="autres">0.00 EUR</strong></div>
-          <div class="recap-total"><small>Total porté au compte courant = nette de base + primes nettes + km SCI</small><strong data-recap="total">0.00 EUR</strong></div>
+          <div class="recap-total"><small>Total compte courant = nette + primes nettes + frais km SCI + frais réels comptable</small><strong data-recap="total">0.00 EUR</strong></div>
         </div>
         <label class="notice info"><input type="checkbox" name="autres_frais_inclus_total" value="true" ${r.autres_frais_inclus_total ? "checked" : ""} onchange="App.recalcRemunerationForm(this.form)"> Integrer les autres frais au total</label>
       </section>
 
       <section class="detail-section">
-        <div class="detail-section-head"><div><span>5</span><h4>Observations du mois</h4></div></div>
+        <div class="detail-section-head"><div><span>6</span><h4>Observations du mois</h4></div></div>
         <textarea name="detail_notes" rows="4">${escapeHtml(details.notes)}</textarea>
       </section>
 
@@ -2398,13 +2417,15 @@
     const { km, fraisKm } = travel;
     const brute = round2(encaissementsHt * 0.07);
     const nette = round2(brute * 0.70);
+    const fraisKmComptable = numberValue(form.elements.frais_km_comptable.value);
     const total = round2(
       encaissementsHt * 0.07 * 0.70 +
       km * baremeKm +
       primeNetteTotale +
+      fraisKmComptable +
       (form.elements.autres_frais_inclus_total.checked ? autresFrais : 0)
     );
-    return { encaissements, interventions, primes, encaissementsHt, heures, ...travel, autresFrais, primeEdl, primeResponsabilite, primeBruteTotale, primeNetteTotale, baremeKm, brute, nette, total };
+    return { encaissements, interventions, primes, encaissementsHt, heures, ...travel, autresFrais, primeEdl, primeResponsabilite, primeBruteTotale, primeNetteTotale, fraisKmComptable, baremeKm, brute, nette, total };
   }
 
   function readForm(form) {
@@ -3120,6 +3141,7 @@
         nette: euro(totals.nette),
         heures: totals.heures.toFixed(2),
         frais_km: euro(totals.fraisKm),
+        frais_km_comptable: euro(totals.fraisKmComptable),
         km_total: totals.kmTotal.toFixed(1),
         km_sci: totals.km.toFixed(1),
         km_perso: totals.kmPerso.toFixed(1),
@@ -3516,6 +3538,11 @@
         taux_prime: 0,
         prime_edl: totals.primeEdl,
         prime_responsabilite: totals.primeResponsabilite,
+        km_comptable: numberValue(base.km_comptable),
+        frais_km_comptable: numberValue(base.frais_km_comptable),
+        frais_km_comptable_transmis: !!base.frais_km_comptable_transmis,
+        frais_km_comptable_date_transmission: base.frais_km_comptable_date_transmission || null,
+        frais_km_comptable_note: String(base.frais_km_comptable_note || "").trim(),
         autres_frais: totals.autresFrais,
         autres_frais_inclus_total: !!base.autres_frais_inclus_total,
         note_prime: totals.primes.map((line) => [line.date, line.local, line.type, euro(line.prime)].filter(Boolean).join(" - ")).join(" | "),
