@@ -778,3 +778,62 @@ input:focus, select:focus, textarea:focus { border-color: var(--blue-light); box
   .detail-line .detail-note { grid-column: auto; }
   .install-steps div { grid-template-columns: 1fr; gap: 2px; }
 }
+
+.edl-wrap { max-width: 1120px; margin-inline: auto; }
+#edl-manual-tenant-fields[hidden] { display: none; }
+.edl-status-grid, .edl-action-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: center; padding: 14px; }
+.edl-status-grid > div { display: grid; gap: 4px; padding: 12px; background: var(--blue-bg); border-radius: 8px; }
+.edl-status-grid strong { font-size: 21px; color: var(--blue); }
+.edl-status-grid span { color: var(--muted); font-size: 12px; }
+.panel-copy { padding: 0 14px; color: var(--muted); }
+.edl-topline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.edl-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; padding: 14px; }
+.edl-summary > div { display: grid; gap: 4px; min-width: 0; }
+.edl-metadata { padding: 14px; }
+.edl-summary b { color: var(--muted); font-size: 11px; }
+.edl-summary span { overflow-wrap: anywhere; }
+.edl-action-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.edl-action-grid button, .edl-file-button { min-height: 48px; display: inline-flex; align-items: center; justify-content: center; text-align: center; }
+.edl-file-button { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: 7px; padding: 8px 12px; cursor: pointer; }
+.edl-file-button input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.edl-room { padding-bottom: 12px; }
+.edl-room > label, .edl-item > textarea { display: block; margin: 0 14px 12px; }
+.edl-item { margin: 12px 14px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.edl-item-heading, .edl-item-foot { display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap; }
+.edl-item-heading span { color: var(--muted); font-size: 12px; }
+.edl-score-row { display: flex; align-items: center; gap: 8px; margin: 10px 0; }
+.edl-score-row select { max-width: 180px; }
+.edl-score { width: 64px; min-height: 54px; display: grid; place-items: center; gap: 1px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-weight: 800; }
+.edl-score span { font-size: 10px; font-weight: 500; }
+.edl-score.n.selected { color: #176d3a; background: #e6f5eb; border-color: #83c89b; }
+.edl-score.b.selected { color: #205a8d; background: #e8f2fa; border-color: #8eb6d6; }
+.edl-score.u.selected { color: #8c4e0b; background: #fff1df; border-color: #eab675; }
+.edl-score.d.selected { color: #a22d2d; background: #fde9e8; border-color: #e5a5a1; }
+.edl-key-list, .edl-meter-list { display: grid; gap: 10px; padding: 12px 14px; }
+.edl-key-row, .edl-meter-row { display: grid; grid-template-columns: minmax(150px, 1.2fr) repeat(2, minmax(100px, .7fr)) minmax(110px, .8fr); gap: 10px; align-items: center; padding: 10px; border: 1px solid var(--line); border-radius: 7px; }
+.edl-meter-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.edl-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; padding: 12px 14px; }
+.edl-gallery figure { min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+.edl-gallery img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: #edf1f5; }
+.edl-gallery figcaption { padding: 8px; font-size: 11px; overflow-wrap: anywhere; }
+.edl-gallery button { margin: 0 8px 8px; }
+.edl-signature-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 14px; }
+.edl-signature-card { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.edl-signature-canvas { display: block; width: 100%; height: 170px; min-height: 170px; margin: 10px 0; touch-action: none; border: 1px dashed #91a7bc; border-radius: 7px; background: repeating-linear-gradient(to bottom, #fff, #fff 39px, #e6edf3 40px); }
+.edl-saved-signature { display: block; width: 100%; height: 170px; object-fit: contain; border-bottom: 1px solid var(--line); }
+.edl-sign-consent, .edl-outcome { font-size: 12px; }
+.edl-sign-consent input, .edl-consent input { width: auto; min-height: auto; }
+.edl-camera { display: grid; gap: 12px; }
+.edl-camera video { width: 100%; max-height: 55vh; object-fit: contain; background: #111; border-radius: 8px; }
+.edl-camera-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.edl-camera-controls label { flex: 1 1 160px; }
+.edl-camera-thumb { width: 76px; height: 76px; object-fit: cover; border-radius: 7px; }
+.edl-visit-row { display: grid; gap: 10px; }
+@media (max-width: 760px) {
+  .edl-status-grid, .edl-action-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 10px; }
+  .edl-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .edl-key-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .edl-signature-grid { grid-template-columns: 1fr; }
+  .edl-score-row { overflow-x: auto; align-items: stretch; }
+  .edl-score-row select { min-width: 150px; }
+}

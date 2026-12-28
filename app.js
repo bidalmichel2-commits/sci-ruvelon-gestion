@@ -63,6 +63,14 @@
     user: null,
     profile: null,
     isAdmin: false,
+    edlEnabled: false,
+    edlLoading: false,
+    edlVisits: [],
+    edlCurrent: null,
+    edlPhotos: [],
+    edlCameraStream: null,
+    edlCameraElement: "Général",
+    edlSignatureDrawn: new Set(),
     localMode: !hasConfig,
     installPrompt: null,
     data: Object.fromEntries(tables.map((t) => [t, []]))
@@ -256,9 +264,11 @@
     if (nameEl) nameEl.textContent = name;
     if (roleEl) roleEl.textContent = role;
     document.querySelectorAll(".app-nav button").forEach(button => {
-      button.hidden = state.profile?.role === "tenant"
-        ? button.dataset.route !== "espace-locataire"
-        : button.dataset.route === "espace-locataire" || (button.dataset.route === "utilisateurs" && !canManageUsers());
+      button.hidden = state.offlineMode
+        ? button.dataset.route !== "etats-lieux"
+        : state.profile?.role === "tenant"
+          ? button.dataset.route !== "espace-locataire"
+          : button.dataset.route === "espace-locataire" || (button.dataset.route === "utilisateurs" && !canManageUsers()) || (button.dataset.route === "etats-lieux" && !state.edlEnabled);
     });
   }
 
@@ -403,16 +413,47 @@
   }
 
   async function startApp() {
-    await loadCurrentProfile();
+    let offlineTerrainOnly = false;
+    try {
+      await loadCurrentProfile();
+    } catch (error) {
+      if (!state.user?.id || !sb) throw error;
+      state.edlEnabled = await window.EdLTerrain.initialize(state.user.id, true);
+      const cached = await window.EdLTerrain.restoreUserContext(state.user.id);
+      if (!state.edlEnabled || !cached || cached.role !== "admin" || !cached.actif) throw error;
+      state.profile = cached;
+      state.isAdmin = true;
+      offlineTerrainOnly = true;
+    }
+    if (!offlineTerrainOnly) {
+      state.edlEnabled = await window.EdLTerrain.initialize(state.user?.id, state.isAdmin && !state.localMode && !!sb);
+      if (state.edlEnabled) await window.EdLTerrain.cacheUserContext(state.profile);
+    }
+    state.offlineMode = offlineTerrainOnly;
     updateUserChrome();
-    await loadAll();
-    await syncPointedRemuneration();
+    if (offlineTerrainOnly) {
+      state.edlVisits = await window.EdLTerrain.visits();
+      state.route = "etats-lieux";
+    } else {
+      try {
+        await loadAll();
+        await syncPointedRemuneration();
+      } catch (error) {
+        if (!state.edlEnabled || !state.user?.id) throw error;
+        const cached = await window.EdLTerrain.restoreUserContext(state.user.id);
+        if (!cached || cached.role !== "admin" || !cached.actif) throw error;
+        state.offlineMode = true;
+        updateUserChrome();
+        state.edlVisits = await window.EdLTerrain.visits();
+        state.route = "etats-lieux";
+      }
+    }
     if (state.profile.role === "tenant") {
       if (!state.profile.locataire_id) throw new Error("Aucun dossier locataire n’est associé à ce compte. Contactez la SCI.");
       state.route = "espace-locataire";
       state.tenantDetailId = state.profile.locataire_id;
       state.tenantRelatedLoading = false;
-    } else {
+    } else if (!state.offlineMode) {
       state.route = "dashboard";
       state.tenantDetailId = "";
     }
@@ -447,6 +488,7 @@
     if (state.route === "locaux") screen.innerHTML = state.localDetailId ? renderLocalDetail() : renderLocaux();
     if (state.route === "locataires") screen.innerHTML = state.tenantDetailId ? renderTenantDetail() : renderLocataires();
     if (state.route === "baux") screen.innerHTML = renderBaux();
+    if (state.route === "etats-lieux") screen.innerHTML = state.edlCurrent ? renderEdlDetail() : renderEdlList();
     if (state.route === "travaux") screen.innerHTML = renderTravauxScreen();
     if (state.route === "entretien") screen.innerHTML = renderEntretien();
     if (state.route === "etudes") screen.innerHTML = renderEtudes();
@@ -467,6 +509,47 @@
       bindDetailRows(".desktop-table tbody tr", tenantRows, "viewTenant");
       bindDetailRows(".mobile-list > .row", tenantRows, "viewTenant");
     }
+    if (state.route === "etats-lieux" && state.edlCurrent && !state.edlCurrent.locked) bindEdlSignatureCanvases();
+  }
+
+  function bindEdlSignatureCanvases() {
+    document.querySelectorAll("canvas[data-edl-signature]").forEach((canvas) => {
+      if (canvas.dataset.bound === "true") return;
+      const ratio = Math.max(1, window.devicePixelRatio || 1);
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width) return;
+      canvas.width = Math.round(rect.width * ratio);
+      canvas.height = Math.round(170 * ratio);
+      const context = canvas.getContext("2d");
+      context.scale(ratio, ratio);
+      context.lineWidth = 2.2;
+      context.lineCap = "round";
+      context.lineJoin = "round";
+      context.strokeStyle = "#17395d";
+      let drawing = false;
+      const point = (event) => {
+        const bounds = canvas.getBoundingClientRect();
+        return { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+      };
+      canvas.addEventListener("pointerdown", (event) => {
+        drawing = true;
+        canvas.setPointerCapture(event.pointerId);
+        const p = point(event);
+        context.beginPath();
+        context.moveTo(p.x, p.y);
+        state.edlSignatureDrawn.add(canvas.dataset.edlSignature);
+      });
+      canvas.addEventListener("pointermove", (event) => {
+        if (!drawing) return;
+        const p = point(event);
+        context.lineTo(p.x, p.y);
+        context.stroke();
+      });
+      const end = () => { drawing = false; };
+      canvas.addEventListener("pointerup", end);
+      canvas.addEventListener("pointercancel", end);
+      canvas.dataset.bound = "true";
+    });
   }
 
   function bindDetailRows(selector, rows, method) {
@@ -1609,6 +1692,54 @@
     finally { button.disabled = false; }
   }
 
+  function renderEdlVisitRow(visit, deleted = false) {
+    return `<article class="row edl-visit-row"><div class="row-main"><div><div class="row-title">${escapeHtml(visit.reference)}</div><div class="row-sub">${escapeHtml(visit.snapshot?.local?.code_local || "Local à préciser")} · ${escapeHtml(visit.snapshot?.tenant?.nom_complet || "Preneur à préciser")} · ${fmtDate(visit.date)}</div>${visit.supersedes_reference ? `<div class="row-sub">Correction de ${escapeHtml(visit.supersedes_reference)}</div>` : ""}</div><span class="chip ${visit.locked ? "green" : "orange"}">${escapeHtml(visit.status)}</span></div><div class="chips"><span class="chip">${escapeHtml(visit.type)}</span><span class="chip ${visit.sync_status === "Synchronisé" ? "green" : visit.sync_status === "Conflit" ? "red" : "orange"}">${escapeHtml(visit.sync_status)}</span><span class="chip">${Number(visit.photo_count) || 0} photo(s)</span></div><div class="actions">${deleted ? `<button class="secondary" onclick="App.restoreEdl('${visit.id}')">Restaurer</button>` : `<button class="secondary" onclick="App.editEdl('${visit.id}')">${visit.locked ? "Créer une correction" : "Modifier"}</button><button class="secondary" onclick="App.printEdl('${visit.id}')">Aperçu / PDF</button><button class="danger" onclick="App.deleteEdl('${visit.id}')">Supprimer</button>`}</div></article>`;
+  }
+
+  function renderEdlList() {
+    setTitle("États des lieux");
+    const activeVisits = state.edlVisits.filter((row) => !row.deleted_at);
+    const deletedVisits = state.edlVisits.filter((row) => !!row.deleted_at);
+    const pending = state.edlVisits.filter((row) => row.sync_status !== "Synchronisé").length;
+    return `<div class="desktop-wrap edl-wrap">
+      <section class="panel edl-status-panel">
+        <div class="panel-head"><h3>Mode terrain · cet appareil</h3><span class="chip ${navigator.onLine ? "green" : "orange"}">${navigator.onLine ? "En ligne" : "Hors connexion"}</span></div>
+        <div class="edl-status-grid"><div><strong>${activeVisits.length}</strong><span>Dossiers actifs</span></div><div><strong>${pending}</strong><span>À synchroniser</span></div><button class="primary" onclick="App.syncEdl()" ${navigator.onLine ? "" : "disabled"}>Synchroniser maintenant</button></div>
+        <div class="notice warning">Les modifications restent possibles. Un document signé est corrigé par une nouvelle version ; l’original signé est conservé. « Supprimer » masque le dossier sans effacer ses données et permet de le restaurer.</div>
+        <div class="notice warning">Les brouillons, photos et signatures sont conservés dans le stockage de ce navigateur. Ce stockage local n’est pas chiffré par l’application : protégez l’accès à l’appareil et ne partagez pas votre session.</div>
+      </section>
+      <section class="panel"><div class="panel-head"><h3>Dossiers de visite</h3><button class="primary" onclick="App.openEdlForm()">Préparer une visite</button></div>
+        ${state.edlLoading ? `<div class="empty">Chargement des dossiers enregistrés sur cet appareil…</div>` : activeVisits.length ? `<div class="list">${activeVisits.map((visit) => renderEdlVisitRow(visit)).join("")}</div>` : `<div class="empty">Aucune visite préparée sur cet appareil.</div>`}</section>
+      ${deletedVisits.length ? `<section class="panel"><div class="panel-head"><h3>États des lieux supprimés · restaurables</h3></div><div class="list">${deletedVisits.map((visit) => renderEdlVisitRow(visit, true)).join("")}</div></section>` : ""}
+      </div>`;
+  }
+
+  function edlConditionButton(roomId, item, condition, label) {
+    const selected = item.condition === condition ? "selected" : "";
+    return `<button type="button" class="edl-score ${condition.toLowerCase()} ${selected}" aria-pressed="${item.condition === condition}" onclick="App.setEdlCondition('${roomId}','${item.id}','${condition}')" title="${label}">${condition}<span>${label}</span></button>`;
+  }
+
+  function renderEdlDetail() {
+    setTitle("État des lieux");
+    const visit = state.edlCurrent;
+    if (!visit) return renderEdlList();
+    const localName = visit.snapshot?.local?.code_local || "Local à préciser";
+    const tenantName = visit.snapshot?.tenant?.nom_complet || "Preneur à préciser";
+    const score = (roomId, item) => [edlConditionButton(roomId, item, "N", "Neuf"), edlConditionButton(roomId, item, "B", "Bon"), edlConditionButton(roomId, item, "U", "Usage"), edlConditionButton(roomId, item, "D", "Dégradé")].join("");
+    return `<div class="desktop-wrap edl-wrap">
+      <div class="edl-topline"><button class="secondary" onclick="App.backToEdlList()">← Dossiers</button><span class="chip ${visit.sync_status === "Synchronisé" ? "green" : "orange"}">${escapeHtml(visit.sync_status)}</span><span class="chip">${escapeHtml(visit.status)}</span>${visit.locked ? `<button class="secondary" onclick="App.editEdl('${visit.id}')">Créer une correction</button>` : ""}<button class="danger" onclick="App.deleteEdl('${visit.id}')">Supprimer</button></div>${visit.supersedes_reference ? `<div class="notice info">Version corrective de ${escapeHtml(visit.supersedes_reference)}. L’original signé est conservé.</div>` : ""}
+      <section class="panel"><div class="panel-head"><h3>${escapeHtml(visit.reference)}</h3><span>${escapeHtml(visit.type)} · ${fmtDate(visit.date)}</span></div><div class="edl-summary"><div><b>Local</b><span>${escapeHtml(localName)}</span></div><div><b>Preneur</b><span>${escapeHtml(tenantName)}</span></div><div><b>Bail</b><span>${escapeHtml(visit.snapshot?.bail?.id ? fmtDate(visit.snapshot.bail.date_debut) + " - " + fmtDate(visit.snapshot.bail.date_fin) : "Non rattaché")}</span></div><div><b>État</b><span>${escapeHtml(visit.status)} · ${escapeHtml(visit.signature_status)}</span></div></div></section>
+      <section class="panel"><div class="panel-head"><h3>Informations de la visite</h3></div><div class="form-grid edl-metadata"><label>Date<input type="date" value="${escapeHtml(visit.date)}" onchange="App.updateEdlMetadata('date',this.value)" ${visit.locked ? "disabled" : ""}></label><label>Nom du preneur<input value="${escapeHtml(visit.snapshot?.tenant?.nom || "")}" onchange="App.updateEdlMetadata('nom',this.value)" ${visit.locked ? "disabled" : ""}></label><label>Prénom du preneur<input value="${escapeHtml(visit.snapshot?.tenant?.prenom || "")}" onchange="App.updateEdlMetadata('prenom',this.value)" ${visit.locked ? "disabled" : ""}></label></div></section>
+      <section class="panel edl-actions-panel"><div class="edl-action-grid"><button class="primary" onclick="App.openEdlCamera('${visit.id}')" ${visit.locked ? "disabled" : ""}>📷 Photographier</button><label class="secondary edl-file-button">Importer des photos<input type="file" accept="image/*" multiple onchange="App.importEdlPhotos('${visit.id}',this)"></label><button class="secondary" onclick="App.addEdlRoom()" ${visit.locked ? "disabled" : ""}>Ajouter une pièce</button><button class="secondary" onclick="App.addEdlMeter()" ${visit.locked ? "disabled" : ""}>Ajouter un compteur</button><button class="secondary" onclick="App.printEdl('${visit.id}')">Aperçu / PDF</button><button class="secondary" onclick="App.exportEdlBundle('${visit.id}')">Export de secours</button></div></section>
+      ${visit.rooms.map((room) => `<section class="panel edl-room"><div class="panel-head"><h3>${escapeHtml(room.name)}</h3><button class="secondary" onclick="App.setEdlRoomChecked('${room.id}',${!room.checked})" ${visit.locked ? "disabled" : ""}>${room.checked ? "Pièce vérifiée" : "Valider cette pièce"}</button></div><label>Nom de la pièce<input value="${escapeHtml(room.name)}" onchange="App.updateEdlRoom('${room.id}','name',this.value)" ${visit.locked ? "disabled" : ""}></label>${room.items.map((item) => `<article class="edl-item"><div class="edl-item-heading"><strong>${escapeHtml(item.name)}</strong><span>${item.condition ? escapeHtml(item.condition) : "Non renseigné"}</span></div><div class="edl-score-row">${score(room.id, item)}<select aria-label="État complémentaire" onchange="App.setEdlCondition('${room.id}','${item.id}',this.value)" ${visit.locked ? "disabled" : ""}><option value="" ${!item.condition ? "selected" : ""}>Non renseigné</option><option value="SO" ${item.condition === "SO" ? "selected" : ""}>SO · Sans objet</option><option value="NV" ${item.condition === "NV" ? "selected" : ""}>NV · Non vérifié</option></select></div><label>Fonctionnement<select onchange="App.updateEdlItem('${room.id}','${item.id}','functioning',this.value)" ${visit.locked ? "disabled" : ""}>${["Fonctionnel", "Dysfonctionnement", "Non vérifié", "Sans objet"].map((value) => `<option ${item.functioning === value ? "selected" : ""}>${value}</option>`).join("")}</select></label><textarea placeholder="Observation / réserve" onchange="App.updateEdlItem('${room.id}','${item.id}','observation',this.value)" ${visit.locked ? "disabled" : ""}>${escapeHtml(item.observation)}</textarea><div class="edl-item-foot"><span>${state.edlPhotos.filter((photo) => photo.visit_id === visit.id && photo.element === item.name).length} photo(s)</span>${item.condition === "D" ? `<button class="secondary" onclick="App.openEdlCamera('${visit.id}','${escapeHtml(item.name)}')" ${visit.locked ? "disabled" : ""}>Photographier le défaut</button><button class="secondary" onclick="App.createEdlIntervention('${room.id}','${item.id}')">Créer une intervention</button>` : ""}</div></article>`).join("")}</section>`).join("")}
+      <section class="panel"><div class="panel-head"><h3>Clés remises et restituées</h3></div><div class="edl-key-list">${visit.keys.map((key, index) => `<div class="edl-key-row"><strong>${escapeHtml(key.name)}</strong><label>Remises<input type="number" min="0" step="1" value="${Number(key.given) || 0}" onchange="App.updateEdlKey(${index},'given',this.value)" ${visit.locked ? "disabled" : ""}></label><label>Restituées<input type="number" min="0" step="1" value="${Number(key.returned) || 0}" onchange="App.updateEdlKey(${index},'returned',this.value)" ${visit.locked ? "disabled" : ""}></label><span>Manquantes : ${Math.max(0, Number(key.given || 0) - Number(key.returned || 0))}</span></div>`).join("")}</div></section>
+      <section class="panel"><div class="panel-head"><h3>Relevés de compteurs</h3></div>${visit.meters.length ? `<div class="edl-meter-list">${visit.meters.map((meter, index) => `<div class="edl-meter-row"><strong>${escapeHtml(meter.type || "Compteur")}</strong><span>${escapeHtml(meter.reference || "Référence non renseignée")}</span><label>Index (${escapeHtml(meter.unit || "unité")})<input type="number" min="0" step="any" value="${escapeHtml(meter.index ?? "")}" onchange="App.updateEdlMeter(${index},'index',this.value)" ${visit.locked ? "disabled" : ""}></label><label><input type="checkbox" ${meter.shared ? "checked" : ""} onchange="App.updateEdlMeter(${index},'shared',this.checked)" ${visit.locked ? "disabled" : ""}> Compteur partagé</label><textarea placeholder="Observation" onchange="App.updateEdlMeter(${index},'observation',this.value)" ${visit.locked ? "disabled" : ""}>${escapeHtml(meter.observation || "")}</textarea></div>`).join("")}</div>` : `<div class="empty">Aucun compteur renseigné.</div>`}</section>
+      <section class="panel"><div class="panel-head"><h3>Observations et réserves</h3></div><label>Observations du constat<textarea onchange="App.updateEdlField('general_observations',this.value)" ${visit.locked ? "disabled" : ""}>${escapeHtml(visit.general_observations || "")}</textarea></label><label>Réserves<textarea onchange="App.updateEdlField('reservations',this.value)" ${visit.locked ? "disabled" : ""}>${escapeHtml(visit.reservations || "")}</textarea></label><label>Travaux convenus (sans attribution automatique de responsabilité)<textarea onchange="App.updateEdlField('agreements',this.value)" ${visit.locked ? "disabled" : ""}>${escapeHtml(visit.agreements || "")}</textarea></label></section>
+      <section class="panel"><div class="panel-head"><h3>Photographies (${state.edlPhotos.length})</h3></div>${state.edlPhotos.length ? `<div class="edl-gallery">${state.edlPhotos.map((photo) => `<figure><img src="${photo.previewUrl}" alt="${escapeHtml(photo.element)}" loading="lazy"><figcaption>${escapeHtml(photo.element)} · ${fmtDate(photo.captured_at)} ${escapeHtml(photo.caption || "")}</figcaption>${!visit.locked && !photo.storage_key ? `<button class="danger" onclick="App.deleteEdlPhoto('${photo.id}')">Retirer</button>` : ""}</figure>`).join("")}</div>` : `<div class="empty">Les photos prises ici sont enregistrées dans IndexedDB sur cet appareil.</div>`}</section>
+      <section class="panel edl-signatures"><div class="panel-head"><h3>Signatures manuscrites</h3><span class="notice warning">Signature dessinée non qualifiée ; le document doit être lu avant validation.</span></div><div class="edl-signature-grid">${["bailleur", "preneur"].map((role) => { const signature = visit.signatures.find((row) => row.role === role); const outcome = visit.signature_outcomes?.[role] || ""; return `<div class="edl-signature-card"><label>${role === "bailleur" ? "Nom du représentant bailleur" : "Nom du preneur signataire"}<input id="edl-signer-${role}" value="${escapeHtml(signature?.name || (role === "bailleur" ? state.profile?.nom || "" : visit.snapshot?.tenant?.nom_complet || ""))}" ${visit.locked ? "disabled" : ""}></label><label>Qualité<input id="edl-quality-${role}" value="${escapeHtml(signature?.quality || (role === "bailleur" ? "Représentant de la SCI RUVELON" : "Preneur"))}" ${visit.locked ? "disabled" : ""}></label>${signature ? `<img class="edl-saved-signature" src="${escapeHtml(signature.image_data_url)}" alt="Signature ${role} de ${escapeHtml(signature.name)}"><small>${escapeHtml(signature.name)} · ${fmtDate(signature.signed_at_device)}</small>` : outcome ? `<div class="notice warning">${outcome === "refus" ? "Signature refusée" : outcome === "absent" ? "Signataire absent" : "Signature différée"}</div>` : `<canvas class="edl-signature-canvas" data-edl-signature="${role}" aria-label="Signature ${role}"></canvas>`}<label class="edl-outcome">Situation<select onchange="App.setEdlSignatureOutcome('${role}',this.value)" ${signature || visit.locked ? "disabled" : ""}><option value="" ${!outcome ? "selected" : ""}>À recueillir</option><option value="refus" ${outcome === "refus" ? "selected" : ""}>Refus</option><option value="absent" ${outcome === "absent" ? "selected" : ""}>Absent</option><option value="differee" ${outcome === "differee" ? "selected" : ""}>Différée</option></select></label>${!signature && !outcome && !visit.locked ? `<label class="edl-sign-consent"><input type="checkbox" id="edl-sign-consent-${role}"> Le signataire confirme avoir lu le document.</label><button class="secondary" onclick="App.saveEdlSignature('${role}')">Enregistrer la signature</button>` : ""}${signature && !visit.locked ? `<button class="secondary" onclick="App.clearEdlSignature('${role}')">Refaire</button>` : ""}</div>`; }).join("")}</div>${visit.locked ? `<div class="notice info">Document figé · empreinte SHA-256 : ${escapeHtml(visit.document_hash || "non calculée")}</div>` : `<label class="edl-consent"><input type="checkbox" id="edl-consent"> Je confirme avoir consulté le contenu et les annexes avant de figer le document.</label><div class="actions"><button class="primary" onclick="App.finalizeEdl()">Valider et figer le document</button><button class="secondary" onclick="App.saveEdlNow()">Enregistrer le brouillon</button></div>`}</section>
+      </div>`;
+  }
+
   function renderPlus() {
     setTitle("Plus");
     const installUrl = `${location.origin}${location.pathname}`;
@@ -1636,6 +1767,7 @@
             </div>
           </div>
         </div>
+        ${state.isAdmin && state.user?.id && sb && !state.localMode ? `<div class="panel"><div class="panel-head"><h3>Mode terrain et états des lieux</h3><span class="chip ${state.edlEnabled ? "green" : "orange"}">${state.edlEnabled ? "Activé sur cet appareil" : "Désactivé"}</span></div><p class="panel-copy">Les visites et photos hors connexion restent dans ce navigateur et sont isolées par votre identifiant de connexion.</p><div class="actions"><button class="${state.edlEnabled ? "danger" : "primary"}" onclick="App.toggleEdlTerrain()">${state.edlEnabled ? "Désactiver sur cet appareil" : "Activer le mode terrain"}</button>${state.edlEnabled ? `<button class="secondary" onclick="App.go('etats-lieux')">Ouvrir les états des lieux</button>` : ""}</div></div>` : ""}
         <div class="panel">
           <div class="panel-head"><h3>Compte</h3></div>
           <div class="notice info">${escapeHtml(state.user ? state.user.email : "")}</div>
@@ -2409,6 +2541,10 @@
         else if (action === "saveTaxAllocation") await window.App.saveTaxAllocation(form);
         else if (action === "saveEtude") await window.App.saveEtude(form);
         else if (action === "saveWorkReport") await window.App.saveWorkReport(form);
+        else if (action === "saveEdlVisit") await window.App.saveEdlVisit(form);
+        else if (action === "saveEdlRoom") await window.App.saveEdlRoom(form);
+        else if (action === "saveEdlMeter") await window.App.saveEdlMeter(form);
+        else if (action === "saveEdlIntervention") await window.App.saveEdlIntervention(form);
         else await window.App.save(form.dataset.table, form);
       });
     }
@@ -2416,6 +2552,10 @@
   }
 
   function closeModal() {
+    if (state.edlCameraStream) {
+      state.edlCameraStream.getTracks().forEach((track) => track.stop());
+      state.edlCameraStream = null;
+    }
     $("#modal").hidden = true;
     $("#modal-body").innerHTML = "";
   }
@@ -2687,6 +2827,434 @@
       button.setAttribute("aria-pressed", String(visible));
       button.setAttribute("aria-label", `${visible ? "Masquer" : "Afficher"} le mot de passe`);
     },
+    async toggleEdlTerrain() {
+      if (!state.isAdmin || !state.user?.id || !sb || state.localMode) return toast("Activation impossible : connectez-vous en ligne avec un compte administrateur.");
+      try {
+        state.edlEnabled = await window.EdLTerrain.setEnabled(!state.edlEnabled, true);
+        if (state.edlEnabled) {
+          await window.EdLTerrain.cacheUserContext(state.profile);
+          const persisted = await window.EdLTerrain.requestPersistence();
+          updateUserChrome();
+          toast(persisted ? "Mode terrain activé et stockage persistant accordé." : "Mode terrain activé. Le navigateur peut gérer l’espace local.");
+        } else {
+          updateUserChrome();
+          if (state.route === "etats-lieux") state.route = "plus";
+          render();
+          toast("Mode terrain désactivé sur cet appareil. Les dossiers locaux sont conservés.");
+        }
+        if (state.route === "plus") render();
+      } catch (error) { toast(error.message || "Activation impossible."); }
+    },
+    openEdlForm(localId = "", tenantId = "", bailId = "", type = "Entrée") {
+      if (!state.edlEnabled || !state.isAdmin) return toast("Mode terrain non activé.");
+      const localOptions = state.data.locaux.map((row) => `<option value="${escapeHtml(row.id)}" ${row.id === localId ? "selected" : ""}>${escapeHtml(row.code_local)} · ${escapeHtml(row.designation || "")}</option>`).join("");
+      const selectedTenant = state.data.locataires.find((row) => row.id === tenantId);
+      const tenantOptions = state.data.locataires.map((row) => `<option value="${escapeHtml(row.id)}" ${row.id === tenantId ? "selected" : ""}>${escapeHtml(localLabel("locataires", row.id))}</option>`).join("");
+      const bailOptions = state.data.baux.filter((row) => !["Archive", "Resilie"].includes(row.statut)).map((row) => `<option value="${escapeHtml(row.id)}" ${row.id === bailId ? "selected" : ""}>${escapeHtml(localLabel("locataires", row.locataire_id))} · ${escapeHtml(localLabel("locaux", row.local_id))} · ${fmtDate(row.date_debut)} à ${fmtDate(row.date_fin)}</option>`).join("");
+      openModal("Préparer une visite hors connexion", `<div class="notice info">Les informations du local, du bail et du preneur sont copiées dans un dossier local isolé à votre compte. Elles ne seront envoyées au serveur qu’après synchronisation.</div><form class="form-grid" data-action="saveEdlVisit"><label>Type<select id="edl-visit-type" name="type" onchange="App.toggleEdlManualTenant(this.value)"><option ${type === "Entrée" ? "selected" : ""}>Entrée</option><option ${type === "Sortie" ? "selected" : ""}>Sortie</option></select></label><label>Date<input type="date" name="date" value="${today()}" required></label><label class="field-full">Bail (facultatif)<select name="bail_id"><option value="">Sans bail / à rattacher</option>${bailOptions}</select></label><label>Local<select name="local_id" required><option value="">Choisir un local</option>${localOptions}</select></label><label>Preneur<select id="edl-tenant-select" name="tenant_id" onchange="App.syncEdlManualTenant(this.value)"><option value="">Choisir un preneur</option><option value="a_communiquer">À communiquer · saisie manuelle</option>${tenantOptions}</select></label><div id="edl-manual-tenant-fields" class="form-grid field-full" ${type === "Entrée" ? "" : "hidden"}><label>Nom<input id="edl-manual-tenant-surname" name="tenant_nom" value="${escapeHtml(selectedTenant?.nom || "")}" ${type === "Entrée" ? "required" : ""}></label><label>Prénom<input id="edl-manual-tenant-firstname" name="tenant_prenom" value="${escapeHtml(selectedTenant?.prenom || "")}" ${type === "Entrée" ? "required" : ""}></label><p class="muted field-full">Ces nom et prénom sont enregistrés dans l’état des lieux, sans créer de fiche locataire.</p></div><label class="field-full"><input type="checkbox" name="prepare_offline" checked> Préparer les données pour une visite hors connexion</label><div class="notice warning field-full">Le stockage hors connexion reste accessible à une personne qui contrôle ce navigateur. Verrouillez le téléphone et ne partagez pas votre session.</div><div class="form-actions"><button class="secondary" type="button" onclick="App.closeModal()">Annuler</button><button class="primary" type="submit">Créer le brouillon</button></div></form>`);
+    },
+    toggleEdlManualTenant(type) {
+      const fields = $("#edl-manual-tenant-fields");
+      const visible = type === "Entrée" || $("#edl-tenant-select")?.value === "a_communiquer";
+      if (fields) fields.hidden = !visible;
+      fields?.querySelectorAll("input").forEach((input) => { input.required = visible; });
+    },
+    syncEdlManualTenant(tenantId) {
+      const tenant = state.data.locataires.find((row) => row.id === tenantId);
+      const surname = $("#edl-manual-tenant-surname");
+      const firstName = $("#edl-manual-tenant-firstname");
+      if (surname) surname.value = tenantId === "a_communiquer" ? "" : tenant?.nom || "";
+      if (firstName) firstName.value = tenantId === "a_communiquer" ? "" : tenant?.prenom || "";
+      this.toggleEdlManualTenant($("#edl-visit-type")?.value || "");
+    },
+    async saveEdlVisit(form) {
+      if (!state.edlEnabled || !state.isAdmin || !form.reportValidity()) return;
+      const values = new FormData(form);
+      const bail = state.data.baux.find((row) => row.id === values.get("bail_id")) || null;
+      const local = state.data.locaux.find((row) => row.id === (bail?.local_id || values.get("local_id")));
+      const tenantManual = values.get("tenant_id") === "a_communiquer";
+      const tenant = tenantManual ? null : state.data.locataires.find((row) => row.id === (bail?.locataire_id || values.get("tenant_id")));
+      if (!local) return toast("Sélectionnez un local existant.");
+      const manualSurname = String(values.get("tenant_nom") || "").trim();
+      const manualFirstName = String(values.get("tenant_prenom") || "").trim();
+      const savedTenantName = tenant ? localLabel("locataires", tenant.id) : "Preneur à préciser";
+      const tenantName = [manualSurname, manualFirstName].filter(Boolean).join(" ") || savedTenantName;
+      const snapshot = {
+        local: local ? { id: local.id, code_local: local.code_local, designation: local.designation, niveau: local.niveau, surface_m2: local.surface_m2 } : null,
+        tenant: tenant || tenantName !== "Preneur à préciser" ? { id: tenant?.id || null, nom: manualSurname || tenant?.nom || "", prenom: manualFirstName || tenant?.prenom || "", nom_complet: tenantName, mode_saisie: tenantManual ? "À communiquer" : tenant ? "Fiche locataire" : "Saisie manuelle", email: tenant?.email || "", telephone: tenant?.telephone || "", adresse: tenant?.adresse || "" } : null,
+        bail: bail ? { id: bail.id, type_bail: bail.type_bail, date_debut: bail.date_debut, date_fin: bail.date_fin, loyer_ht: bail.loyer_ht, charges_mensuelles: bail.charges_mensuelles } : null,
+        author: { user_id: state.user.id, nom: state.profile.nom },
+        building: { nom: String(local.designation || local.code_local || "Bâtiment à préciser"), adresse: String(local.adresse || "Adresse à compléter") }
+      };
+      try {
+        const row = await window.EdLTerrain.createVisit({ type: values.get("type"), date: values.get("date"), snapshot });
+        state.edlCurrent = row;
+        state.edlPhotos = [];
+        closeModal();
+        state.route = "etats-lieux";
+        render();
+        bindEdlSignatureCanvases();
+        toast("Brouillon enregistré sur cet appareil.");
+      } catch (error) { toast(error.message || "Création du brouillon impossible."); }
+    },
+    async editEdl(id) {
+      try {
+        const source = await window.EdLTerrain.visit(id);
+        if (!source || source.deleted_at) return toast("État des lieux introuvable.");
+        const row = source.locked ? await window.EdLTerrain.createCorrection(id) : source;
+        state.edlCurrent = row;
+        await this.loadEdlPhotos(row.id);
+        state.route = "etats-lieux";
+        render();
+        bindEdlSignatureCanvases();
+        if (source.locked) toast("Une version corrective est ouverte. L’original signé reste conservé ; les signatures devront être recueillies à nouveau.");
+      } catch (error) { toast(error.message || "Ouverture pour modification impossible."); }
+    },
+    async deleteEdl(id) {
+      const row = await window.EdLTerrain.visit(id).catch(() => null);
+      if (!row) return toast("État des lieux introuvable.");
+      if (!confirm(`Supprimer « ${row.reference} » de la liste ? Le dossier et ses photos seront conservés et restaurables.`)) return;
+      try {
+        await window.EdLTerrain.softDeleteVisit(id);
+        if (state.edlCurrent?.id === id) {
+          state.edlCurrent = null;
+          state.edlPhotos.forEach((photo) => { if (photo.previewUrl) URL.revokeObjectURL(photo.previewUrl); });
+          state.edlPhotos = [];
+        }
+        state.edlVisits = await window.EdLTerrain.visits();
+        state.route = "etats-lieux";
+        render();
+        toast("Dossier supprimé de la liste. Il reste restaurable.");
+      } catch (error) { toast(error.message || "Suppression impossible."); }
+    },
+    async restoreEdl(id) {
+      try {
+        await window.EdLTerrain.restoreVisit(id);
+        state.edlVisits = await window.EdLTerrain.visits();
+        render();
+        toast("État des lieux restauré.");
+      } catch (error) { toast(error.message || "Restauration impossible."); }
+    },
+    async openEdl(id) {
+      try {
+        const row = await window.EdLTerrain.visit(id);
+        if (!row || row.deleted_at) return toast("Dossier introuvable sur cet appareil.");
+        state.edlCurrent = row;
+        await this.loadEdlPhotos(id);
+        state.route = "etats-lieux";
+        render();
+        bindEdlSignatureCanvases();
+      } catch (error) { toast(error.message || "Ouverture impossible."); }
+    },
+    async loadEdlPhotos(id) {
+      state.edlPhotos.forEach((photo) => { if (photo.previewUrl) URL.revokeObjectURL(photo.previewUrl); });
+      const rows = await window.EdLTerrain.photos(id);
+      state.edlPhotos = rows.map((photo) => ({ ...photo, previewUrl: URL.createObjectURL(photo.blob) }));
+    },
+    backToEdlList() {
+      state.edlCurrent = null;
+      state.edlPhotos.forEach((photo) => { if (photo.previewUrl) URL.revokeObjectURL(photo.previewUrl); });
+      state.edlPhotos = [];
+      this.go("etats-lieux");
+    },
+    async saveEdlNow() {
+      if (!state.edlCurrent) return;
+      try {
+        state.edlCurrent = await window.EdLTerrain.saveVisit(state.edlCurrent);
+        render();
+        bindEdlSignatureCanvases();
+        toast("Brouillon enregistré sur cet appareil.");
+      } catch (error) { toast(error.message || "Enregistrement local impossible."); }
+    },
+    async updateEdlField(field, value) {
+      if (!state.edlCurrent || state.edlCurrent.locked) return;
+      state.edlCurrent = { ...state.edlCurrent, [field]: value };
+      try {
+        state.edlCurrent = await window.EdLTerrain.saveVisit(state.edlCurrent);
+        toast("Enregistré sur cet appareil.");
+      } catch (error) { toast(error.message || "Enregistrement local impossible."); }
+    },
+    async updateEdlMetadata(field, value) {
+      if (!state.edlCurrent || state.edlCurrent.locked || !["date", "nom", "prenom"].includes(field)) return;
+      const updated = structuredClone(state.edlCurrent);
+      if (field === "date") updated.date = String(value || updated.date);
+      else {
+        const tenant = { ...(updated.snapshot.tenant || {}) };
+        tenant[field] = String(value || "").trim();
+        tenant.nom_complet = [tenant.nom, tenant.prenom].filter(Boolean).join(" ") || "Preneur à préciser";
+        updated.snapshot = { ...updated.snapshot, tenant };
+      }
+      try {
+        state.edlCurrent = await window.EdLTerrain.saveVisit(updated);
+        render();
+        bindEdlSignatureCanvases();
+        toast("Informations de la visite modifiées sur cet appareil.");
+      } catch (error) { toast(error.message || "Modification impossible."); }
+    },
+    async setEdlCondition(roomId, itemId, condition) {
+      if (!state.edlCurrent || state.edlCurrent.locked) return;
+      const allowed = ["N", "B", "U", "D", "SO", "NV", ""];
+      if (!allowed.includes(condition)) return;
+      const updated = structuredClone(state.edlCurrent);
+      const item = updated.rooms.find((room) => room.id === roomId)?.items.find((entry) => entry.id === itemId);
+      if (!item) return;
+      item.condition = condition;
+      try { state.edlCurrent = await window.EdLTerrain.saveVisit(updated); render(); bindEdlSignatureCanvases(); }
+      catch (error) { toast(error.message || "Enregistrement local impossible."); }
+    },
+    async updateEdlItem(roomId, itemId, field, value) {
+      if (!state.edlCurrent || state.edlCurrent.locked || !["observation", "functioning"].includes(field)) return;
+      const updated = structuredClone(state.edlCurrent);
+      const item = updated.rooms.find((room) => room.id === roomId)?.items.find((entry) => entry.id === itemId);
+      if (!item) return;
+      item[field] = value;
+      try { state.edlCurrent = await window.EdLTerrain.saveVisit(updated); toast("Observation enregistrée sur cet appareil."); }
+      catch (error) { toast(error.message || "Enregistrement local impossible."); }
+    },
+    async updateEdlRoom(roomId, field, value) {
+      if (!state.edlCurrent || state.edlCurrent.locked || field !== "name") return;
+      const updated = structuredClone(state.edlCurrent);
+      const room = updated.rooms.find((entry) => entry.id === roomId);
+      if (!room) return;
+      room.name = String(value || "Pièce").trim();
+      try { state.edlCurrent = await window.EdLTerrain.saveVisit(updated); render(); bindEdlSignatureCanvases(); }
+      catch (error) { toast(error.message || "Enregistrement local impossible."); }
+    },
+    async setEdlRoomChecked(roomId, checked) {
+      const updated = structuredClone(state.edlCurrent);
+      const room = updated.rooms.find((entry) => entry.id === roomId);
+      if (!room || updated.locked) return;
+      if (checked && room.items.some((item) => !item.condition)) return toast("Renseignez un état ou choisissez NV/SO pour chaque élément avant de valider la pièce.");
+      room.checked = !!checked;
+      try { state.edlCurrent = await window.EdLTerrain.saveVisit(updated); render(); bindEdlSignatureCanvases(); }
+      catch (error) { toast(error.message || "Enregistrement local impossible."); }
+    },
+    async updateEdlKey(index, field, value) {
+      if (!state.edlCurrent || state.edlCurrent.locked || !["given", "returned"].includes(field)) return;
+      const updated = structuredClone(state.edlCurrent);
+      updated.keys[index][field] = Math.max(0, Math.floor(Number(value) || 0));
+      try { state.edlCurrent = await window.EdLTerrain.saveVisit(updated); render(); bindEdlSignatureCanvases(); }
+      catch (error) { toast(error.message || "Enregistrement local impossible."); }
+    },
+    addEdlRoom() {
+      if (!state.edlCurrent || state.edlCurrent.locked) return;
+      openModal("Ajouter une pièce", `<form class="form-grid" data-action="saveEdlRoom"><label class="field-full">Nom de la pièce<input name="name" required maxlength="80" placeholder="Ex. Bureau secondaire"></label><div class="form-actions"><button class="secondary" type="button" onclick="App.closeModal()">Annuler</button><button class="primary" type="submit">Ajouter</button></div></form>`);
+    },
+    async saveEdlRoom(form) {
+      const name = String(new FormData(form).get("name") || "").trim();
+      if (!name || !state.edlCurrent || state.edlCurrent.locked) return;
+      const room = { id: uid(), name, type: "Autre", checked: false, items: window.EdLTerrain.scoreItems.map((itemName) => ({ id: uid(), name: itemName, condition: "", observation: "", functioning: "Non vérifié" })) };
+      const updated = { ...state.edlCurrent, rooms: [...state.edlCurrent.rooms, room] };
+      try { state.edlCurrent = await window.EdLTerrain.saveVisit(updated); closeModal(); render(); bindEdlSignatureCanvases(); }
+      catch (error) { toast(error.message || "Ajout de la pièce impossible."); }
+    },
+    addEdlMeter() {
+      if (!state.edlCurrent || state.edlCurrent.locked) return;
+      openModal("Ajouter un relevé de compteur", `<form class="form-grid" data-action="saveEdlMeter"><label>Type<select name="type"><option>Électricité</option><option>Eau</option><option>Gaz</option><option>Sous-compteur</option><option>Autre</option></select></label><label>Référence / numéro de série<input name="reference" maxlength="100"></label><label>Index<input name="index" type="number" min="0" step="any" required></label><label>Unité<input name="unit" value="kWh" maxlength="20"></label><label class="field-full"><input type="checkbox" name="shared"> Compteur partagé (aucune consommation ne sera imputée automatiquement)</label><label class="field-full">Observation<textarea name="observation"></textarea></label><div class="form-actions"><button class="secondary" type="button" onclick="App.closeModal()">Annuler</button><button class="primary" type="submit">Ajouter le relevé</button></div></form>`);
+    },
+    async saveEdlMeter(form) {
+      if (!form.reportValidity() || !state.edlCurrent || state.edlCurrent.locked) return;
+      const values = new FormData(form);
+      const updated = { ...state.edlCurrent, meters: [...state.edlCurrent.meters, { type: values.get("type"), reference: String(values.get("reference") || "").trim(), index: Number(values.get("index")), unit: String(values.get("unit") || "").trim(), shared: values.has("shared"), observation: String(values.get("observation") || "").trim(), recorded_at: new Date().toISOString() }] };
+      try { state.edlCurrent = await window.EdLTerrain.saveVisit(updated); closeModal(); render(); bindEdlSignatureCanvases(); }
+      catch (error) { toast(error.message || "Ajout du relevé impossible."); }
+    },
+    async updateEdlMeter(index, field, value) {
+      if (!state.edlCurrent || state.edlCurrent.locked || !["index", "shared", "observation"].includes(field)) return;
+      const updated = structuredClone(state.edlCurrent);
+      updated.meters[index][field] = field === "index" ? Number(value) : value;
+      try { state.edlCurrent = await window.EdLTerrain.saveVisit(updated); }
+      catch (error) { toast(error.message || "Enregistrement du compteur impossible."); }
+    },
+    async openEdlCamera(visitId, element = "Général") {
+      const visit = await window.EdLTerrain.visit(visitId);
+      if (!visit || visit.locked) return toast("Ce dossier est verrouillé ou introuvable.");
+      state.edlCameraElement = element;
+      openModal("Photographies de la visite", `<div class="edl-camera"><div class="edl-camera-controls"><label>Élément<select id="edl-camera-element">${["Général", "Plafond", "Murs", "Sol", "Porte", "Fenêtres", "Volets", "Électricité", "Chauffage", "Autre"].map((name) => `<option ${name === element ? "selected" : ""}>${name}</option>`).join("")}</select></label><label>Localisation (facultatif)<input id="edl-camera-location" placeholder="Ex. mur face à l’entrée"></label></div><video id="edl-camera-video" autoplay playsinline muted></video><canvas id="edl-camera-canvas" hidden></canvas><div class="edl-camera-controls"><button class="primary" type="button" onclick="App.captureEdlPhoto('${visitId}')">Prendre une photo</button><span id="edl-camera-count">${Number(visit.photo_count) || 0} photo(s) dans le dossier</span><label class="secondary edl-file-button">Importer depuis la galerie<input type="file" accept="image/*" multiple onchange="App.importEdlPhotos('${visitId}',this)"></label><button class="secondary" type="button" onclick="App.closeModal()">Terminer les photographies</button></div><div class="notice info">Les photos sont conservées sur l’appareil avant synchronisation. L’accès à la caméra peut dépendre des autorisations du navigateur.</div></div>`);
+      if (!navigator.mediaDevices?.getUserMedia || !window.isSecureContext) {
+        $("#edl-camera-video").hidden = true;
+        toast("Caméra directe indisponible ici. Utilisez l’import de la galerie.");
+        return;
+      }
+      try {
+        state.edlCameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+        $("#edl-camera-video").srcObject = state.edlCameraStream;
+      } catch (error) {
+        $("#edl-camera-video").hidden = true;
+        toast("Caméra refusée ou indisponible. Autorisez-la dans le navigateur ou importez les photos.");
+      }
+    },
+    async captureEdlPhoto(visitId) {
+      const video = $("#edl-camera-video");
+      const canvas = $("#edl-camera-canvas");
+      if (!video || !canvas || !video.videoWidth) return toast("La caméra n’est pas prête.");
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      canvas.getContext("2d", { alpha: false }).drawImage(video, 0, 0);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.84));
+      if (!blob) return toast("La photo n’a pas pu être enregistrée.");
+      try {
+        const row = await window.EdLTerrain.addPhoto(visitId, blob, { element: $("#edl-camera-element")?.value || state.edlCameraElement, location: $("#edl-camera-location")?.value || "" });
+        state.edlCurrent = await window.EdLTerrain.visit(visitId);
+        await this.loadEdlPhotos(visitId);
+        const count = $("#edl-camera-count");
+        if (count) count.textContent = `${state.edlCurrent.photo_count} photo(s) dans le dossier`;
+        const thumb = document.createElement("img");
+        thumb.className = "edl-camera-thumb";
+        thumb.alt = row.element;
+        thumb.src = URL.createObjectURL(blob);
+        $("#modal-body .edl-camera").appendChild(thumb);
+      } catch (error) { toast(error.message || "Enregistrement local de la photo impossible."); }
+    },
+    async importEdlPhotos(visitId, input) {
+      const files = [...(input.files || [])];
+      if (!files.length) return;
+      try {
+        for (const file of files) await window.EdLTerrain.addPhoto(visitId, file, { element: $("#edl-camera-element")?.value || state.edlCameraElement, location: $("#edl-camera-location")?.value || "" });
+        state.edlCurrent = await window.EdLTerrain.visit(visitId);
+        await this.loadEdlPhotos(visitId);
+        const count = $("#edl-camera-count");
+        if (count) count.textContent = `${state.edlCurrent.photo_count} photo(s) dans le dossier`;
+        toast(`${files.length} photo(s) enregistrée(s) sur cet appareil.`);
+      } catch (error) { toast(error.message || "Import local impossible."); }
+      finally { input.value = ""; }
+    },
+    async deleteEdlPhoto(photoId) {
+      try {
+        const photo = state.edlPhotos.find((row) => row.id === photoId);
+        if (!photo || !confirm("Retirer cette photo non synchronisée ?")) return;
+        await window.EdLTerrain.deletePhoto(photoId);
+        state.edlCurrent = await window.EdLTerrain.visit(state.edlCurrent.id);
+        await this.loadEdlPhotos(state.edlCurrent.id);
+        render();
+        bindEdlSignatureCanvases();
+      } catch (error) { toast(error.message || "Retrait impossible."); }
+    },
+    async saveEdlSignature(role) {
+      if (!state.edlCurrent || state.edlCurrent.locked || !["bailleur", "preneur"].includes(role)) return;
+      const canvas = document.querySelector(`[data-edl-signature="${role}"]`);
+      if (!canvas || !state.edlSignatureDrawn?.has(role)) return toast("Aucun tracé de signature détecté.");
+      if (!$(`#edl-sign-consent-${role}`)?.checked) return toast("Le signataire doit confirmer avoir lu le document avant de signer.");
+      const name = String($(`#edl-signer-${role}`)?.value || "").trim();
+      if (!name) return toast("Renseignez le nom du signataire.");
+      const signature = { role, name, quality: String($(`#edl-quality-${role}`)?.value || "").trim(), image_data_url: canvas.toDataURL("image/png"), signed_at_device: new Date().toISOString(), consent: true };
+      const updated = structuredClone(state.edlCurrent);
+      updated.signatures = [...updated.signatures.filter((row) => row.role !== role), signature];
+      updated.signature_outcomes[role] = "";
+      try {
+        state.edlCurrent = await window.EdLTerrain.saveVisit(updated);
+        state.edlSignatureDrawn.delete(role);
+        render();
+        bindEdlSignatureCanvases();
+        toast("Signature enregistrée localement. Elle n’est pas certifiée.");
+      } catch (error) { toast(error.message || "Signature non enregistrée."); }
+    },
+    async clearEdlSignature(role) {
+      if (!state.edlCurrent || state.edlCurrent.locked) return;
+      const updated = structuredClone(state.edlCurrent);
+      updated.signatures = updated.signatures.filter((row) => row.role !== role);
+      try {
+        state.edlCurrent = await window.EdLTerrain.saveVisit(updated);
+        state.edlSignatureDrawn?.delete(role);
+        render();
+        bindEdlSignatureCanvases();
+      } catch (error) { toast(error.message || "Signature non effacée."); }
+    },
+    async setEdlSignatureOutcome(role, value) {
+      if (!state.edlCurrent || state.edlCurrent.locked || !["bailleur", "preneur"].includes(role)) return;
+      if (!["", "refus", "absent", "differee"].includes(value)) return;
+      const updated = structuredClone(state.edlCurrent);
+      updated.signatures = updated.signatures.filter((row) => row.role !== role);
+      updated.signature_outcomes[role] = value;
+      try { state.edlCurrent = await window.EdLTerrain.saveVisit(updated); render(); bindEdlSignatureCanvases(); }
+      catch (error) { toast(error.message || "Situation de signature non enregistrée."); }
+    },
+    async finalizeEdl() {
+      if (!state.edlCurrent || state.edlCurrent.locked) return;
+      if (!$("#edl-consent")?.checked) return toast("Cochez la confirmation de lecture avant de figer le document.");
+      if (!confirm("Figer définitivement cet état des lieux et ses signatures ? Toute correction ultérieure créera une nouvelle version. L’original signé sera conservé.")) return;
+      try {
+        state.edlCurrent = await window.EdLTerrain.finalize(state.edlCurrent.id, true);
+        render();
+        bindEdlSignatureCanvases();
+        toast("Document figé localement. Synchronisez-le pour l’archiver sur le serveur.");
+      } catch (error) { toast(error.message || "Finalisation impossible."); }
+    },
+    createEdlIntervention(roomId, itemId) {
+      const room = state.edlCurrent?.rooms.find((entry) => entry.id === roomId);
+      const item = room?.items.find((entry) => entry.id === itemId);
+      if (!room || !item) return;
+      openModal("Préparer une intervention depuis ce constat", `<form class="form-grid" data-action="saveEdlIntervention"><input type="hidden" name="room_id" value="${escapeHtml(roomId)}"><input type="hidden" name="item_id" value="${escapeHtml(itemId)}"><label class="field-full">Titre<input name="titre" required value="${escapeHtml(`${item.name} · ${state.edlCurrent.snapshot.local.code_local}`)}"></label><label class="field-full">Constat / intervention<textarea name="description" required>${escapeHtml(item.observation || `État constaté : ${item.condition || "à préciser"}`)}</textarea></label><label>Priorité<select name="priorite"><option>Normale</option><option>Faible</option><option>Importante</option><option>Urgente</option></select></label><label>Date souhaitée<input type="date" name="date_prevue"></label><label>Entreprise<input name="entreprise"></label><label>Budget estimatif (€)<input type="number" min="0" step="0.01" name="montant_estime" value="0"></label><label class="field-full">Commentaire<textarea name="observations"></textarea></label><div class="notice info field-full">Aucun devis ni courriel ne sera envoyé. L’intervention sera ajoutée au suivi Travaux lors de la synchronisation.</div><div class="form-actions"><button class="secondary" type="button" onclick="App.closeModal()">Annuler</button><button class="primary" type="submit">Ajouter au suivi</button></div></form>`);
+    },
+    async saveEdlIntervention(form) {
+      if (!form.reportValidity() || !state.edlCurrent || state.edlCurrent.locked) return;
+      const values = new FormData(form);
+      const room = state.edlCurrent.rooms.find((entry) => entry.id === values.get("room_id"));
+      const item = room?.items.find((entry) => entry.id === values.get("item_id"));
+      if (!room || !item) return toast("Constat introuvable.");
+      const intervention = {
+        id: uid(), titre: String(values.get("titre") || "").trim(), description: String(values.get("description") || "").trim(),
+        priorite: String(values.get("priorite") || "Normale"), statut: "À examiner", entreprise: String(values.get("entreprise") || "").trim(),
+        date_prevue: String(values.get("date_prevue") || "") || null, montant_estime: Number(values.get("montant_estime") || 0),
+        observations: String(values.get("observations") || "").trim(), piece: room.name, element: item.name,
+        photo_ids: state.edlPhotos.filter((photo) => photo.visit_id === state.edlCurrent.id && photo.element === item.name).map((photo) => photo.id),
+        sync_status: "En attente"
+      };
+      try {
+        state.edlCurrent = await window.EdLTerrain.saveVisit({ ...state.edlCurrent, interventions: [...state.edlCurrent.interventions, intervention] });
+        closeModal();
+        render();
+        bindEdlSignatureCanvases();
+        toast("Intervention ajoutée au dossier ; elle sera créée dans Travaux à la synchronisation.");
+      } catch (error) { toast(error.message || "Ajout de l’intervention impossible."); }
+    },
+    async syncEdl() {
+      if (!navigator.onLine || !sb || !state.edlEnabled) return toast("Connexion au serveur indisponible.");
+      try {
+        const result = await window.EdLTerrain.sync(sb);
+        state.edlVisits = await window.EdLTerrain.visits();
+        render();
+        toast(`${result.completed} dossier(s) synchronisé(s), ${result.pending} en attente.`);
+      } catch (error) {
+        state.edlVisits = await window.EdLTerrain.visits().catch(() => state.edlVisits);
+        render();
+        toast(error.message || "Synchronisation interrompue ; les données locales sont conservées.");
+      }
+    },
+    async printEdl(id) {
+      const printWindow = window.open("", "_blank");
+      if (!printWindow) return toast("Autorisez l’ouverture de la fenêtre d’aperçu pour imprimer le PDF.");
+      try {
+        const visit = await window.EdLTerrain.visit(id);
+        if (!visit) throw new Error("Dossier introuvable.");
+        const photos = await window.EdLTerrain.photos(id);
+        const photoUrls = photos.map((photo) => ({ ...photo, url: URL.createObjectURL(photo.blob) }));
+        const roomsHtml = visit.rooms.map((room) => `<section><h2>${escapeHtml(room.name)}</h2><table><thead><tr><th>Élément</th><th>État</th><th>Fonctionnement</th><th>Observation</th></tr></thead><tbody>${room.items.map((item) => `<tr><td>${escapeHtml(item.name)}</td><td>${escapeHtml(item.condition || "Non renseigné")}</td><td>${escapeHtml(item.functioning || "Non vérifié")}</td><td>${escapeHtml(item.observation || "")}</td></tr>`).join("")}</tbody></table></section>`).join("");
+        const photosHtml = photoUrls.map((photo, index) => `<figure><img src="${photo.url}" alt="Photo ${index + 1}" loading="eager"><figcaption>${index + 1}. ${escapeHtml(photo.element)} · ${escapeHtml(photo.location)} · ${fmtDate(photo.captured_at)}</figcaption></figure>`).join("");
+        const signaturesHtml = visit.signatures.map((signature) => `<div><img class="signature" src="${escapeHtml(signature.image_data_url)}" alt="Signature ${escapeHtml(signature.role)}"><p>${escapeHtml(signature.name)} · ${escapeHtml(signature.quality)} · ${fmtDate(signature.signed_at_device)}</p></div>`).join("");
+        printWindow.document.open();
+        printWindow.document.write(`<!doctype html><html lang="fr"><meta charset="utf-8"><title>${escapeHtml(visit.reference)}</title><style>@page{size:A4;margin:16mm}body{font:12pt Arial;color:#243447}header{border-bottom:2px solid #17395d;padding-bottom:12px;margin-bottom:18px}h1{color:#17395d;font-size:23pt}h2{font-size:15pt;color:#17395d;break-after:avoid}table{width:100%;border-collapse:collapse;font-size:10pt}th,td{border:1px solid #c9d4df;padding:6px;vertical-align:top}th{background:#edf5fb}.photos{display:grid;grid-template-columns:1fr 1fr;gap:12px}.photos figure{margin:0;break-inside:avoid}.photos img{width:100%;height:105mm;object-fit:contain}.photos figcaption{font-size:9pt}.signature{width:75mm;height:30mm;object-fit:contain;border-bottom:1px solid #333}.signatures{display:flex;gap:25mm;break-inside:avoid}.no-print{position:sticky;top:0;background:#fff;padding:10px}@media print{.no-print{display:none}}</style><div class="no-print"><button onclick="print()">Imprimer / Enregistrer en PDF</button><span> · Vérifiez le document et les annexes avant impression.</span></div><header><strong>SCI RUVELON</strong><h1>État des lieux ${escapeHtml(visit.type.toLowerCase())}</h1><p>${escapeHtml(visit.reference)} · ${fmtDate(visit.date)}</p><p>${escapeHtml(visit.snapshot.local.code_local)} · ${escapeHtml(visit.snapshot.building.adresse || "")}</p><p>Preneur : ${escapeHtml(visit.snapshot.tenant?.nom_complet || "À préciser")}</p><p>Surface : ${escapeHtml(visit.snapshot.local.surface_m2 || "À préciser")} m² · Bail : ${escapeHtml(visit.snapshot.bail?.type_bail || "Non rattaché")}</p></header>${roomsHtml}<section><h2>Clés</h2><table><tr><th>Type</th><th>Remises</th><th>Restituées</th><th>Manquantes</th></tr>${visit.keys.map((key) => `<tr><td>${escapeHtml(key.name)}</td><td>${Number(key.given) || 0}</td><td>${Number(key.returned) || 0}</td><td>${Math.max(0, Number(key.given || 0) - Number(key.returned || 0))}</td></tr>`).join("")}</table></section><section><h2>Compteurs</h2><table><tr><th>Type</th><th>Référence</th><th>Index</th><th>Unité</th><th>Partagé</th><th>Observation</th></tr>${visit.meters.map((meter) => `<tr><td>${escapeHtml(meter.type)}</td><td>${escapeHtml(meter.reference)}</td><td>${escapeHtml(meter.index)}</td><td>${escapeHtml(meter.unit)}</td><td>${meter.shared ? "Oui" : "Non"}</td><td>${escapeHtml(meter.observation)}</td></tr>`).join("")}</table></section><section><h2>Observations et réserves</h2><p>${escapeHtml(visit.general_observations || "Aucune observation")}</p><p><b>Réserves :</b> ${escapeHtml(visit.reservations || "Aucune")}</p><p><b>Travaux convenus :</b> ${escapeHtml(visit.agreements || "Aucun")}</p></section><section><h2>Signatures</h2><div class="signatures">${signaturesHtml || "Aucune signature enregistrée."}</div><p>Signature dessinée sur écran ; non qualifiée par un prestataire de signature électronique.</p></section><section><h2>Annexes photographiques (${photoUrls.length})</h2><div class="photos">${photosHtml}</div></section><script>window.onload=()=>setTimeout(()=>window.focus(),200);</script></html>`);
+        printWindow.document.close();
+        printWindow.onafterprint = () => photoUrls.forEach((photo) => URL.revokeObjectURL(photo.url));
+      } catch (error) {
+        printWindow.close();
+        toast(error.message || "Aperçu impossible.");
+      }
+    },
+    async exportEdlBundle(id) {
+      try {
+        const bundle = await window.EdLTerrain.exportBundle(id);
+        const blob = await window.EdLTerrain.createArchive(bundle);
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `${bundle.manifest.visit.reference}_SECOURS.zip`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      } catch (error) { toast(error.message || "Export de secours impossible."); }
+    },
     go(route) {
       if (state.profile?.role === "tenant" && route !== "espace-locataire") {
         toast("Cet espace est réservé à votre dossier locataire.");
@@ -2694,6 +3262,17 @@
       }
       if (route === "utilisateurs" && !canManageUsers()) {
         toast("Gestion des utilisateurs réservée à Michel Bidal.");
+        return;
+      }
+      if (route === "etats-lieux") {
+        if (!state.edlEnabled || !state.isAdmin) return toast("Le mode terrain n’est pas activé sur cet appareil.");
+        state.route = route;
+        state.edlCurrent = null;
+        state.edlLoading = true;
+        render();
+        window.EdLTerrain.visits().then((rows) => { state.edlVisits = rows; })
+          .catch((error) => toast(error.message || "Chargement local impossible."))
+          .finally(() => { state.edlLoading = false; if (state.route === route) render(); });
         return;
       }
       state.route = route;
