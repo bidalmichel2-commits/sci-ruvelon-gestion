@@ -1,4 +1,4 @@
-const CACHE_NAME = "sci-ruvelon-gestion-3-v52";
+const CACHE_NAME = "sci-ruvelon-gestion-3-v53";
 const ASSETS = [
   "./",
   "./index.html",
