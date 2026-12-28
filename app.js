@@ -2432,6 +2432,8 @@
 
   function fieldHtml(f) {
     const attrs = fieldAttrs(f);
+    if (f.type === "info") return `<div class="notice info field-full">${escapeHtml(f.text || "")}</div>`;
+    if (f.type === "action") return `<div class="field-full"><button class="secondary" type="button" onclick="${escapeHtml(f.onclick || "")}">${escapeHtml(f.label)}</button></div>`;
     if (f.type === "hidden") return `<input type="hidden" name="${f.name}" value="${escapeHtml(f.value)}" ${attrs}>`;
     if (f.type === "select") {
       return `<label>${escapeHtml(f.label)}<select name="${f.name}" ${attrs}>${f.options.map((o) => `<option value="${escapeHtml(o.value)}" ${String(o.value) === String(f.value || "") ? "selected" : ""}>${escapeHtml(o.label)}</option>`).join("")}</select></label>`;
@@ -3475,6 +3477,14 @@
         { type: "number", step: "0.01", name: "loyer_ht", label: "Loyer HT hors charges", value: 0, readonly: true },
         { type: "number", name: "tva", label: "TVA (%)", value: 20, readonly: true },
         { type: "number", step: "0.01", name: "tva_montant_calcule", label: "TVA sur le loyer", value: 0, readonly: true },
+        { type: "select", name: "indice_revision_type", label: "Indice prévu au bail", value: r.indice_revision_type || "", options: [{ value: "", label: "À préciser" }, { value: "ILC", label: "ILC - activités commerciales" }, { value: "ILAT", label: "ILAT - activités tertiaires" }, { value: "ICC", label: "ICC - bail professionnel si prévu" }, { value: "Autre", label: "Autre indice prévu au bail" }], onchange: "App.recalcRevisionLoyerForm(this.form)" },
+        { type: "info", text: "Formule : loyer HT actuel × nouvel indice ÷ indice de référence. Rappel estimé sur le loyer et sa TVA, hors charges, depuis la date d’effet jusqu’au mois courant." },
+        { type: "number", step: "0.001", min: "0", name: "indice_revision_base", label: "Indice de référence du bail", value: r.indice_revision_base || "", oninput: "App.recalcRevisionLoyerForm(this.form)" },
+        { type: "number", step: "0.001", min: "0", name: "indice_revision_nouveau", label: "Nouvel indice à appliquer", value: r.indice_revision_nouveau || "", oninput: "App.recalcRevisionLoyerForm(this.form)" },
+        { type: "date", name: "date_effet_revision", label: "Date d’effet / premier mois à régulariser", value: r.date_effet_revision || "", oninput: "App.recalcRevisionLoyerForm(this.form)" },
+        { type: "number", step: "0.01", name: "loyer_ht_revise_calcule", label: "Nouveau loyer HT calculé", value: "", readonly: true },
+        { type: "number", step: "0.01", name: "regularisation_ttc_calculee", label: "Rappel estimé TTC jusqu’au mois actuel", value: "", readonly: true },
+        { type: "action", label: "Appliquer le nouveau loyer au bail", onclick: "App.applyRentRevision(this.form)" },
         { type: "number", step: "0.01", min: "0", name: "depot_garantie", label: "Depot de garantie", value: r.depot_garantie || 0 },
         { type: "checkbox", name: "renouvellement_auto", label: "Renouvellement automatique", value: r.renouvellement_auto },
         { type: "select", name: "statut", label: "Statut", value: r.statut, options: ["Actif", "En preparation", "Renouvele", "Resilie", "Archive"].map((x) => ({ value: x, label: x })) },
@@ -3482,6 +3492,54 @@
         { type: "textarea", name: "observations", label: "Observations", value: r.observations || "" }
       ], "baux"));
       this.recalcBailForm(document.getElementById("edit-form"));
+      this.recalcRevisionLoyerForm(document.getElementById("edit-form"));
+    },
+    recalcRevisionLoyerForm(form) {
+      if (!form) return;
+      const currentHt = money(form.elements.loyer_ht?.value);
+      const base = Number(form.elements.indice_revision_base?.value) || 0;
+      const next = Number(form.elements.indice_revision_nouveau?.value) || 0;
+      const rate = Math.max(0, Number(form.elements.tva?.value) || 0);
+      const revisedHt = base > 0 && next > 0 ? round2(currentHt * next / base) : 0;
+      const currentTtc = round2(currentHt * (1 + rate / 100));
+      const revisedTtc = round2(revisedHt * (1 + rate / 100));
+      const deltaTtc = round2(revisedTtc - currentTtc);
+      const effective = String(form.elements.date_effet_revision?.value || "").slice(0, 7);
+      const current = currentMonth();
+      let months = 0;
+      if (effective && effective <= current) {
+        const [startYear, startMonth] = effective.split("-").map(Number);
+        const [currentYear, currentMonthNumber] = current.split("-").map(Number);
+        months = (currentYear - startYear) * 12 + currentMonthNumber - startMonth + 1;
+      }
+      if (form.elements.loyer_ht_revise_calcule) form.elements.loyer_ht_revise_calcule.value = revisedHt ? revisedHt.toFixed(2) : "";
+      if (form.elements.regularisation_ttc_calculee) form.elements.regularisation_ttc_calculee.value = months ? round2(deltaTtc * months).toFixed(2) : "0.00";
+    },
+    applyRentRevision(form) {
+      if (!form) return;
+      const base = Number(form.elements.indice_revision_base?.value) || 0;
+      const next = Number(form.elements.indice_revision_nouveau?.value) || 0;
+      if (!(base > 0 && next > 0)) return toast("Renseignez les deux indices avant le calcul.");
+      this.recalcRevisionLoyerForm(form);
+      const oldHt = money(form.elements.loyer_ht.value);
+      const revisedHt = Number(form.elements.loyer_ht_revise_calcule.value) || 0;
+      const charges = Number(form.elements.charges_mensuelles.value) || 0;
+      const rate = Number(form.elements.tva.value) || 0;
+      const revisedRentTtc = round2(revisedHt * (1 + rate / 100));
+      const effective = form.elements.date_effet_revision.value;
+      const reminder = Number(form.elements.regularisation_ttc_calculee.value) || 0;
+      const record = `Révision ${today()} · ${form.elements.indice_revision_type.value || "Indice"} ${base} → ${next} · Loyer HT ${oldHt.toFixed(2)} → ${revisedHt.toFixed(2)} · Rappel TTC estimé ${reminder.toFixed(2)}${effective ? ` depuis ${effective}` : " sans date d’effet"}.`;
+      form.elements.observations.value = [form.elements.observations.value.trim(), record].filter(Boolean).join("\n");
+      form.elements.total_ttc_charges.value = round2(revisedRentTtc + charges).toFixed(2);
+      form.elements.indice_revision_base.value = next.toFixed(3);
+      form.elements.indice_revision_nouveau.value = "";
+      form.elements.date_effet_revision.value = "";
+      if (form.elements.date_prochaine_revision.value && form.elements.date_prochaine_revision.value <= today()) {
+        form.elements.date_prochaine_revision.value = "";
+      }
+      this.recalcBailForm(form);
+      this.recalcRevisionLoyerForm(form);
+      toast("Calcul appliqué au formulaire. Vérifiez la prochaine date de révision, puis enregistrez le bail.");
     },
     openWorkReport(id,undo=false) {
       if (!ensureAdminAction()) return;
@@ -3828,6 +3886,9 @@
         data.loyer_ht = round2((Number(data.total_ttc_charges) - Number(data.charges_mensuelles)) / 1.2);
         data.charges_mensuelles = money(data.charges_mensuelles);
         data.tva = 20;
+        ["date_fin", "date_prochaine_revision", "date_effet_revision"].forEach((field) => { data[field] = data[field] || null; });
+        ["indice_revision_base", "indice_revision_nouveau"].forEach((field) => { data[field] = data[field] ? Number(data[field]) : null; });
+        data.indice_revision_type = data.indice_revision_type || null;
         delete data.total_ttc_charges;
         delete data.loyer_ttc_calcule;
         delete data.tva_montant_calcule;
@@ -3852,6 +3913,10 @@
         data.total_paye = Math.min(money(data.total_paye), data.total_attendu);
         if (data.paiement_controle) data.total_paye = data.total_attendu;
         delete data.tva_taux;
+      }
+      if (table === "baux") {
+        delete data.loyer_ht_revise_calcule;
+        delete data.regularisation_ttc_calculee;
       }
       await dbSave(table, data);
       closeModal();
