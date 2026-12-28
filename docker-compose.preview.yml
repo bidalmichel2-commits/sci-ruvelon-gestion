@@ -1,0 +1,5 @@
+services:
+  sci-ruvelon-gestion:
+    container_name: sci-ruvelon-edl-terrain-preview
+    ports: !override
+      - "8788:80"

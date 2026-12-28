@@ -1,9 +1,11 @@
-const CACHE_NAME = "sci-ruvelon-gestion-3-v58";
+const CACHE_NAME = "sci-ruvelon-gestion-3-v61";
 const ASSETS = [
   "./",
   "./index.html",
+  "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2",
   "./styles.css?v=29",
-  "./app.js?v=63",
+  "./app.js?v=66",
+  "./edl-terrain.js?v=2",
   "./config.js",
   "./install-qr.png",
   "./icon-192.png",
