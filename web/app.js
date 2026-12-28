@@ -816,7 +816,7 @@
 
   function renderRentRevisionAlertPanel(rows) {
     if (!rows.length) return "";
-    return `<section class="panel"><div class="panel-head"><h3>Révisions de loyer à traiter</h3></div><div class="list">${rows.map((b) => {
+    return `<section class="panel"><div class="panel-head"><h3>Révisions de loyer à traiter</h3><button class="secondary" onclick="App.requestNotifications()">Notifications</button></div><div class="list">${rows.map((b) => {
       const late = b._revisionDays < 0;
       const timing = b._revisionDays === 0 ? "Aujourd’hui" : late ? `En retard de ${Math.abs(b._revisionDays)} jour(s)` : `Dans ${b._revisionDays} jour(s)`;
       return `<div class="row"><div class="row-main"><div><div class="row-title">${escapeHtml(localLabel("locataires", b.locataire_id))}</div><div class="row-sub">${escapeHtml(localLabel("locaux", b.local_id))} · prévue le ${escapeHtml(fmtDate(b.date_prochaine_revision))} · loyer HT actuel ${euro(b.loyer_ht)}</div></div><span class="chip ${late ? "red" : "orange"}">${timing}</span></div>${adminHtml(`<div class="actions"><button onclick="App.openBail('${escapeHtml(b.id)}')">Ouvrir le bail</button></div>`)}</div>`;

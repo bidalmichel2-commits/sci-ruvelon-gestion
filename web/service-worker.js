@@ -1,9 +1,9 @@
-const CACHE_NAME = "sci-ruvelon-gestion-3-v55";
+const CACHE_NAME = "sci-ruvelon-gestion-3-v56";
 const ASSETS = [
   "./",
   "./index.html",
   "./styles.css?v=29",
-  "./app.js?v=60",
+  "./app.js?v=61",
   "./config.js",
   "./install-qr.png",
   "./icon-192.png",
