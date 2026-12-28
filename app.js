@@ -1927,12 +1927,15 @@
 
   function renderAnnualKmDeclaration() {
     const row = state.data.declarations_comptables_gerant.find((item) => Number(item.annee) === Number(state.year));
+    const amountCard = `<div class="card annual-declaration-card-content"><small>Frais kilométriques déclarés au comptable</small><strong>${euro(row?.montant_frais_km)}</strong><span>${row ? "Cliquer pour consulter ou modifier" : "Cliquer pour saisir le montant réel annuel"}</span></div>`;
+    const clickableAmount = state.isAdmin
+      ? `<button type="button" class="annual-declaration-card" aria-label="Saisir ou modifier les frais kilométriques annuels déclarés au comptable" onclick="App.openAnnualKmDeclaration()">${amountCard}</button>`
+      : amountCard;
     return `<section class="panel annual-accounting-panel">
       <div class="panel-head"><h3>Déclaration annuelle réelle au comptable · ${escapeHtml(state.year)}</h3>${adminHtml(`<button class="primary" onclick="App.openAnnualKmDeclaration()">${row ? "Modifier la déclaration" : "Saisir la déclaration"}</button>`)}</div>
-      <div class="notice info">À saisir une seule fois pour l’année : kilométrage réel et frais réellement déclarés au comptable. Le montant est imputé au compte courant associé, séparément du suivi mensuel avec Matthieu. Ne pas inclure des sommes déjà comptées en frais km SCI.</div>
+      <div class="notice info">Saisir ici le montant annuel réellement déclaré au comptable. Il est imputé au compte courant associé, séparément du suivi mensuel avec Matthieu. Ne pas inclure des sommes déjà comptées en frais km SCI.</div>
       <div class="cards">
-        <div class="card"><small>Kilomètres réels déclarés</small><strong>${Number(row?.km_reels || 0).toFixed(1)} km</strong></div>
-        <div class="card"><small>Frais km déclarés au comptable</small><strong>${euro(row?.montant_frais_km)}</strong></div>
+        ${clickableAmount}
         <div class="card"><small>Transmission</small><strong>${row?.transmis ? "Transmis" : row ? "À transmettre" : "À renseigner"}</strong><span>${row?.date_transmission ? `Le ${fmtDate(row.date_transmission)}` : ""}</span></div>
       </div>
       ${row?.reference ? `<p class="table-sub">Référence / observation : ${escapeHtml(row.reference)}</p>` : ""}
@@ -1943,7 +1946,6 @@
     return `<form data-action="saveAnnualKmDeclaration" class="form-grid">
       <input type="hidden" name="id" value="${escapeHtml(row.id || "")}">
       <label>Année<input type="number" name="annee" min="2000" max="2100" value="${escapeHtml(row.annee || state.year)}" required></label>
-      <label>Kilomètres réels déclarés<input type="number" name="km_reels" min="0" step="0.1" value="${escapeHtml(row.km_reels || 0)}"></label>
       <label>Montant réel déclaré au comptable (€)<input type="number" name="montant_frais_km" min="0" step="0.01" value="${escapeHtml(row.montant_frais_km || 0)}" required></label>
       <label>Date de transmission<input type="date" name="date_transmission" value="${escapeHtml(row.date_transmission || "")}"></label>
       <label class="intervention-billing">Déclaration transmise<span class="intervention-check"><input type="checkbox" name="transmis" ${row.transmis ? "checked" : ""}></span></label>
@@ -3530,7 +3532,6 @@
       await dbSave("declarations_comptables_gerant", {
         id: base.id || existing?.id || "",
         annee: year,
-        km_reels: numberValue(base.km_reels),
         montant_frais_km: numberValue(base.montant_frais_km),
         transmis: !!base.transmis,
         date_transmission: base.date_transmission || null,
