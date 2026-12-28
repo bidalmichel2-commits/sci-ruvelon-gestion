@@ -524,6 +524,14 @@
       .sort((a, b) => String(a.date_fin).localeCompare(String(b.date_fin)));
   }
 
+  function rentRevisionAlerts() {
+    return state.data.baux
+      .filter((b) => b.statut === "Actif" && b.date_prochaine_revision && !isSecondaryBail(b))
+      .map((b) => ({ ...b, _revisionDays: daysUntil(b.date_prochaine_revision) }))
+      .filter((b) => b._revisionDays <= 30)
+      .sort((a, b) => String(a.date_prochaine_revision).localeCompare(String(b.date_prochaine_revision)));
+  }
+
   function rentMonthsInYear(bail, year) {
     if (bail.statut !== "Actif" || isSecondaryBail(bail)) return 0;
     const yearStart = `${year}-01-01`;
@@ -592,6 +600,7 @@
     const payDone = rows.filter((r) => r.paiement_controle).length;
     const taux = expected ? Math.min(100, Math.round((paid / expected) * 100)) : 0;
     const baux = expiringBaux();
+    const revisions = rentRevisionAlerts();
     const bauxUrgents = baux.filter((b) => b._deadline.level === "expired" || b._deadline.level === "three");
     const bauxSixMois = baux.filter((b) => b._deadline.level === "six");
     return `
@@ -599,6 +608,7 @@
         ${state.localMode ? `<div class="notice warning">Mode apercu local : les donnees restent sur cet appareil tant que la base en ligne n'est pas configuree.</div>` : ""}
         ${bauxUrgents.length ? `<div class="notice danger"><strong>${bauxUrgents.length} bail(s) urgent(s)</strong><br>Echeance depassee ou dans moins de 3 mois.</div>` : ""}
         ${bauxSixMois.length ? `<div class="notice warning"><strong>${bauxSixMois.length} bail(s) a anticiper</strong><br>Echeance comprise entre 3 et 6 mois.</div>` : ""}
+        ${revisions.length ? `<div class="notice ${revisions.some((b) => b._revisionDays < 0) ? "danger" : "warning"}"><strong>${revisions.length} révision(s) de loyer à traiter</strong><br>Échéance dans les 30 jours, aujourd’hui ou dépassée.</div>` : ""}
         <div class="toolbar">
           <input type="month" value="${state.month}" onchange="App.setMonth(this.value)">
           ${adminHtml(`<button class="secondary" onclick="App.generateRents()">Preparer le mois</button>`)}
@@ -609,6 +619,7 @@
           <div class="card red"><small>Reste a suivre</small><strong>${euro(solde)}</strong></div>
           <div class="card red"><small>Baux &lt; 3 mois</small><strong>${bauxUrgents.length}</strong></div>
           <div class="card orange"><small>Baux de 3 a 6 mois</small><strong>${bauxSixMois.length}</strong></div>
+          <div class="card ${revisions.some((b) => b._revisionDays < 0) ? "red" : "orange"}"><small>Révisions de loyer à traiter</small><strong>${revisions.length}</strong></div>
         </div>
         <div class="panel">
           <div class="panel-head"><h3>Avancement paiements</h3><strong>${taux}%</strong></div>
@@ -625,6 +636,7 @@
           <button class="primary" onclick="App.go('pointage')">Ouvrir le pointage</button>
         </div>
         ${renderBauxAlertPanel(baux)}
+        ${renderRentRevisionAlertPanel(revisions)}
       </div>
     `;
   }
@@ -802,6 +814,15 @@
       </div>`;
   }
 
+  function renderRentRevisionAlertPanel(rows) {
+    if (!rows.length) return "";
+    return `<section class="panel"><div class="panel-head"><h3>Révisions de loyer à traiter</h3></div><div class="list">${rows.map((b) => {
+      const late = b._revisionDays < 0;
+      const timing = b._revisionDays === 0 ? "Aujourd’hui" : late ? `En retard de ${Math.abs(b._revisionDays)} jour(s)` : `Dans ${b._revisionDays} jour(s)`;
+      return `<div class="row"><div class="row-main"><div><div class="row-title">${escapeHtml(localLabel("locataires", b.locataire_id))}</div><div class="row-sub">${escapeHtml(localLabel("locaux", b.local_id))} · prévue le ${escapeHtml(fmtDate(b.date_prochaine_revision))} · loyer HT actuel ${euro(b.loyer_ht)}</div></div><span class="chip ${late ? "red" : "orange"}">${timing}</span></div>${adminHtml(`<div class="actions"><button onclick="App.openBail('${escapeHtml(b.id)}')">Ouvrir le bail</button></div>`)}</div>`;
+    }).join("")}</div></section>`;
+  }
+
   function renderPointage() {
     setTitle("Pointage MEG");
     const rows = getMonthRows().sort((a, b) => pointageLabel(a).localeCompare(pointageLabel(b)));
@@ -870,6 +891,7 @@
                   <span class="chip ${leaseChipClass(b)}">${escapeHtml(b.statut)}</span>
                 </div>
                 <div class="chips"><span class="chip green">Total TTC ${euro(loyerFromBail(b.id).total_attendu)}</span><span class="chip">Loyer TTC ${euro(loyerFromBail(b.id).loyer_ttc)}</span><span class="chip">Charges ${euro(b.charges_mensuelles)}</span><span class="chip">HT ${euro(b.loyer_ht)}</span>${isSecondaryBail(b) ? `<span class="chip">Local associe</span>` : ""}${b.renouvellement_auto ? `<span class="chip green">Renouv. auto</span>` : ""}</div>
+                ${b.date_prochaine_revision ? `<div class="row-sub">Prochaine révision du loyer : ${escapeHtml(fmtDate(b.date_prochaine_revision))}</div>` : ""}
                 <div class="actions">${hasPdf ? `<button onclick="App.downloadLease('${b.id}',this)">Télécharger le bail</button>` : ""}${adminHtml(`<button onclick="App.openBail('${b.id}')">Modifier</button>`)}</div>
               </div>`;
           }).join("") : `<div class="empty">Aucun bail</div>`}</div>
@@ -2623,13 +2645,22 @@
   async function notifyDeadlines() {
     if (!("Notification" in window) || Notification.permission !== "granted") return;
     const rows = expiringBaux();
-    if (!rows.length || sessionStorage.getItem("ruvelon_notified_baux") === today()) return;
+    const revisions = rentRevisionAlerts();
+    if ((!rows.length && !revisions.length) || sessionStorage.getItem("ruvelon_notified_baux") === today()) return;
     const urgent = rows.filter((b) => b._deadline.level === "expired" || b._deadline.level === "three").length;
     const warning = rows.filter((b) => b._deadline.level === "six").length;
     const parts = [];
     if (urgent) parts.push(`${urgent} urgent(s) ou a moins de 3 mois`);
     if (warning) parts.push(`${warning} entre 3 et 6 mois`);
-    new Notification("SCI RUVELON - echeances de baux", { body: parts.join(" ; ") });
+    if (revisions.length) {
+      const details = revisions.map((b) => {
+        const tenant = localLabel("locataires", b.locataire_id) || "Preneur";
+        const timing = b._revisionDays === 0 ? "aujourd'hui" : b._revisionDays < 0 ? "en retard" : `dans ${b._revisionDays} j`;
+        return `${tenant} (${localLabel("locaux", b.local_id)}) ${timing}`;
+      });
+      parts.push(`Revisions de loyer : ${details.join(", ")}`);
+    }
+    new Notification("SCI RUVELON - echeances", { body: parts.join(" ; ") });
     sessionStorage.setItem("ruvelon_notified_baux", today());
   }
 
@@ -3437,6 +3468,7 @@
         { name: "type_bail", label: "Type bail", value: r.type_bail || "" },
         { type: "date", name: "date_debut", label: "Debut", value: r.date_debut || "" },
         { type: "date", name: "date_fin", label: "Fin", value: r.date_fin || "" },
+        { type: "date", name: "date_prochaine_revision", label: "Prochaine révision du loyer (alerte 30 jours avant)", value: r.date_prochaine_revision || "" },
         { type: "number", step: "0.01", min: "0", required: true, name: "total_ttc_charges", label: "Total TTC charges comprises", value: totalTtc, oninput: "App.recalcBailForm(this.form)" },
         { type: "number", step: "0.01", min: "0", required: true, name: "charges_mensuelles", label: "Charges TTC", value: r.charges_mensuelles || 0, oninput: "App.recalcBailForm(this.form)" },
         { type: "number", step: "0.01", name: "loyer_ttc_calcule", label: "Loyer TTC hors charges", value: 0, readonly: true },

@@ -114,6 +114,7 @@ create table if not exists public.baux (
   type_bail text not null default 'Commercial',
   date_debut date not null,
   date_fin date,
+  date_prochaine_revision date,
   duree_mois integer,
   loyer_ht numeric(12,2) not null default 0,
   tva numeric(5,2) not null default 0,
