@@ -876,7 +876,7 @@
         <div class="list mobile-list">${rows.map(row=>`<div class="row"><div class="row-title">${row.group} · ${row.label}</div><div class="row-sub">Base : ${row.basis} · Prévision : ${display(row.forecast)} · Réel : ${display(row.actual)}</div></div>`).join("")}</div>
         <div class="notice info">Les paiements sont séparés selon leur origine : pointage réalisé dans le logiciel ou historique repris du fichier Excel. Les loyers HT encaissés restent calculés au prorata du total TTC payé. Énergie, entretien, travaux et taxe foncière reprennent les montants saisis dans leurs onglets. Cette synthèse est un outil de gestion, pas un état comptable officiel.</div>
       </section>
-      <section class="panel annual-summary-panel"><div class="panel-head"><div><h3>Compte courant du gérant · hors dépenses décaissées</h3><div class="table-sub">Récapitulatif distinct, pour ne pas le confondre avec les charges de la SCI</div></div></div>${(()=>{const monthly=state.data.remuneration_gerant.filter(row=>Number(row.annee)===year).reduce((sum,row)=>sum+(Number(row.total_compte_courant)||0),0);const declared=state.data.declarations_comptables_gerant.find(row=>Number(row.annee)===year);return `<div class="cards"><div class="card"><small>Suivi mensuel</small><strong>${euro(monthly)}</strong></div><div class="card"><small>Frais km déclarés annuellement</small><strong>${euro(declared?.montant_frais_km)}</strong></div><div class="card green"><small>Total inscrit au compte courant</small><strong>${euro(monthly+(Number(declared?.montant_frais_km)||0))}</strong></div></div>`;})()}</section>
+      <section class="panel annual-summary-panel"><div class="panel-head"><div><h3>Compte courant du gérant · hors dépenses décaissées</h3><div class="table-sub">Récapitulatif distinct, pour ne pas le confondre avec les charges de la SCI</div></div></div>${(()=>{const monthly=state.data.remuneration_gerant.filter(row=>Number(row.annee)===year).reduce((sum,row)=>sum+(Number(row.total_compte_courant)||0),0);const declared=state.data.declarations_comptables_gerant.find(row=>Number(row.annee)===year);return `<div class="cards"><div class="card"><small>Suivi mensuel</small><strong>${euro(monthly)}</strong></div><div class="card"><small>Frais km déclarés au comptable · hors total</small><strong>${euro(declared?.montant_frais_km)}</strong></div><div class="card green"><small>Total inscrit au compte courant</small><strong>${euro(monthly)}</strong></div></div>`;})()}</section>
     </div>`;
   }
 
@@ -2256,7 +2256,7 @@
       : amountCard;
     return `<section class="panel annual-accounting-panel">
       <div class="panel-head"><h3>Déclaration annuelle réelle au comptable · ${escapeHtml(state.year)}</h3>${adminHtml(`<button class="primary" onclick="App.openAnnualKmDeclaration()">${row ? "Modifier la déclaration" : "Saisir la déclaration"}</button>`)}</div>
-      <div class="notice info">Saisir ici le montant annuel réellement déclaré au comptable. Il est imputé au compte courant associé, séparément du suivi mensuel avec Matthieu. Ne pas inclure des sommes déjà comptées en frais km SCI.</div>
+      <div class="notice info">Saisir ici le montant annuel réellement déclaré au comptable. Il est suivi séparément et n'est pas ajouté au total inscrit au compte courant. Ne pas inclure des sommes déjà comptées en frais km SCI.</div>
       <div class="cards">
         ${clickableAmount}
         <div class="card"><small>Transmission</small><strong>${row?.transmis ? "Transmis" : row ? "À transmettre" : "À renseigner"}</strong><span>${row?.date_transmission ? `Le ${fmtDate(row.date_transmission)}` : ""}</span></div>
@@ -2273,7 +2273,7 @@
       <label>Date de transmission<input type="date" name="date_transmission" value="${escapeHtml(row.date_transmission || "")}"></label>
       <label class="intervention-billing">Déclaration transmise<span class="intervention-check"><input type="checkbox" name="transmis" ${row.transmis ? "checked" : ""}></span></label>
       <label class="field-full">Référence / observation<input name="reference" value="${escapeHtml(row.reference || "")}" placeholder="Annexe ou justificatif remis au comptable"></label>
-      <div class="notice info field-full">Le montant est ajouté une seule fois au compte courant associé, indépendamment du suivi mensuel avec Matthieu. Exclure les sommes déjà comptabilisées en frais km SCI.</div>
+      <div class="notice info field-full">Ce montant est conservé comme information annuelle déclarée au comptable et n'est pas ajouté au total inscrit au compte courant. Exclure les sommes déjà comptabilisées en frais km SCI.</div>
       <div class="form-actions field-full"><button class="secondary" type="button" onclick="App.closeModal()">Annuler</button><button class="primary" type="submit">Enregistrer la déclaration</button></div>
     </form>`;
   }
@@ -2393,8 +2393,7 @@
 
   function renderRemuneration() {
     const rows = state.data.remuneration_gerant.filter((r) => String(r.annee) === String(state.year)).sort((a, b) => String(a.mois).localeCompare(String(b.mois)));
-    const declaration = state.data.declarations_comptables_gerant.find((item) => Number(item.annee) === Number(state.year));
-    const total = round2(sum(rows, "total_compte_courant") + Number(declaration?.montant_frais_km || 0));
+    const total = round2(sum(rows, "total_compte_courant"));
     const ht = sum(rows, "encaissements_ht");
     const net = sum(rows, "remuneration_apres_abattement");
     const primesBrutes = round2(sum(rows, "prime_edl") + sum(rows, "prime_responsabilite"));
@@ -2417,7 +2416,7 @@
           <div class="card"><small>Heures</small><strong>${heures.toFixed(2)}</strong></div>
           <div class="card green"><small>Total inscrit au compte courant</small><strong>${euro(total)}</strong><span>Nette de base + primes + frais km SCI${rows.some(r=>r.autres_frais_inclus_total) ? " + autres frais cochés" : ""}</span></div>
         </div>
-      <div class="notice info remuneration-explanation"><strong>À lire :</strong> les primes sont nettes après abattement de 30 %. La déclaration réelle des frais km au comptable est annuelle et affichée dans le volet ci-dessus ; son montant s’ajoute au total annuel du compte courant, pas aux lignes mensuelles.</div>
+      <div class="notice info remuneration-explanation"><strong>À lire :</strong> les primes sont nettes après abattement de 30 %. Les frais km déclarés au comptable sont affichés séparément et ne sont pas inclus dans le total inscrit au compte courant. Seuls les frais km SCI des lignes mensuelles entrent dans ce total.</div>
         ${String(state.year) === "2026" && autres ? `<div class="notice info">Autres frais 2026 : ${euro(autres)} indiques pour memoire et exclus du compte courant.</div>` : ""}
         <div class="table-wrap desktop-table remuneration-table">
           <table class="data-table">
