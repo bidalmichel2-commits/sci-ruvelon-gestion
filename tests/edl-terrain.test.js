@@ -52,3 +52,12 @@ test("signed visits can be corrected and deleted visits can be restored", () => 
   assert.match(app, /Restaurer/);
   assert.match(app, /updateEdlMetadata\(field, value\)/);
 });
+
+test("cloud EDL dossiers and private photos can be pulled without overwriting local work", () => {
+  const app = fs.readFileSync(path.join(__dirname, "../web/app.js"), "utf8");
+  const moduleSource = fs.readFileSync(path.join(__dirname, "../web/edl-terrain.js"), "utf8");
+  assert.match(moduleSource, /async function pullFromCloud\(sb\)/);
+  assert.match(moduleSource, /local\.sync_status !== "Synchronisé"/);
+  assert.match(moduleSource, /storage\.from\(BUCKET\)\.download/);
+  assert.match(app, /window\.EdLTerrain\.pullFromCloud\(sb\)/);
+});
