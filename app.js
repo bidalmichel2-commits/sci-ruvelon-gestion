@@ -268,7 +268,7 @@
         ? button.dataset.route !== "etats-lieux"
         : state.profile?.role === "tenant"
           ? button.dataset.route !== "espace-locataire"
-          : button.dataset.route === "espace-locataire" || (button.dataset.route === "utilisateurs" && !canManageUsers()) || (button.dataset.route === "etats-lieux" && !state.edlEnabled);
+          : button.dataset.route === "espace-locataire" || (button.dataset.route === "utilisateurs" && !canManageUsers()) || (button.dataset.route === "etats-lieux" && (!state.isAdmin || !state.user?.id || !sb));
     });
   }
 
@@ -3237,7 +3237,7 @@
         const result = await window.EdLTerrain.sync(sb);
         state.edlVisits = await window.EdLTerrain.visits();
         render();
-        toast(`${result.completed} dossier(s) synchronisé(s), ${result.pending} en attente.`);
+        toast(`${result.completed} envoyé(s), ${result.imported} récupéré(s), ${result.pending} en attente.`);
       } catch (error) {
         state.edlVisits = await window.EdLTerrain.visits().catch(() => state.edlVisits);
         render();
@@ -3292,14 +3292,26 @@
         return;
       }
       if (route === "etats-lieux") {
-        if (!state.edlEnabled || !state.isAdmin) return toast("Le mode terrain n’est pas activé sur cet appareil.");
+        if (!state.isAdmin || !state.user?.id || !sb) return toast("Les états des lieux sont réservés au compte administrateur connecté.");
         state.route = route;
         state.edlCurrent = null;
         state.edlLoading = true;
         render();
-        window.EdLTerrain.visits().then((rows) => { state.edlVisits = rows; })
-          .catch((error) => toast(error.message || "Chargement local impossible."))
-          .finally(() => { state.edlLoading = false; if (state.route === route) render(); });
+        (async () => {
+          try {
+            if (!state.edlEnabled) {
+              state.edlEnabled = await window.EdLTerrain.setEnabled(true, true);
+              updateUserChrome();
+            }
+            state.edlVisits = await window.EdLTerrain.visits();
+            if (navigator.onLine) {
+              const pulled = await window.EdLTerrain.pullFromCloud(sb);
+              state.edlVisits = await window.EdLTerrain.visits();
+              if (pulled.imported) toast(`${pulled.imported} dossier(s) récupéré(s) depuis le cloud.`);
+            }
+          } catch (error) { toast(error.message || "Chargement local ou cloud impossible."); }
+          finally { state.edlLoading = false; if (state.route === route) render(); }
+        })();
         return;
       }
       state.route = route;

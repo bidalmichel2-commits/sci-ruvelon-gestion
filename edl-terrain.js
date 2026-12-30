@@ -234,6 +234,50 @@
       .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
   }
 
+  async function pullFromCloud(sb) {
+    assertReady();
+    if (!sb || !navigator.onLine) throw new Error("Connexion Internet indisponible : les dossiers locaux sont conservés.");
+    const { data, error } = await sb.from("edl_dossiers").select("id,owner_id,server_version,payload,updated_at")
+      .eq("owner_id", ownerId).order("updated_at", { ascending: false });
+    if (error) throw error;
+    let imported = 0;
+    let protectedLocal = 0;
+    for (const remote of data || []) {
+      if (remote.owner_id !== ownerId || !remote.payload || typeof remote.payload !== "object") continue;
+      const local = await visit(remote.id);
+      if (local && local.sync_status !== "Synchronisé") {
+        protectedLocal += 1;
+        continue;
+      }
+      if (local && Number(local.server_version) >= Number(remote.server_version)) continue;
+      const row = {
+        ...remote.payload,
+        id: remote.id,
+        owner_id: ownerId,
+        server_version: Number(remote.server_version) || 1,
+        sync_status: "Synchronisé",
+        remote_saved_at: remote.updated_at || remote.payload.remote_saved_at || ""
+      };
+      await transaction(STORE_VISITS, "readwrite", (store) => store.put(row));
+      for (const photoMeta of Array.isArray(row.photos) ? row.photos : []) {
+        if (!photoMeta?.id || !photoMeta.storage_key || await get(STORE_PHOTOS, photoMeta.id)) continue;
+        const { data: blob, error: photoError } = await sb.storage.from(BUCKET).download(photoMeta.storage_key);
+        if (photoError) throw photoError;
+        await transaction(STORE_PHOTOS, "readwrite", (store) => store.put({
+          ...photoMeta,
+          owner_id: ownerId,
+          visit_id: row.id,
+          blob,
+          mime_type: photoMeta.mime_type || blob.type || "image/jpeg",
+          size: blob.size,
+          sync_status: "Synchronisée"
+        }));
+      }
+      imported += 1;
+    }
+    return { imported, protectedLocal };
+  }
+
   async function photos(visitId) {
     assertReady();
     return (await all(STORE_PHOTOS)).filter((row) => row.owner_id === ownerId && row.visit_id === visitId)
@@ -365,7 +409,8 @@
       await transaction(STORE_VISITS, "readwrite", (store) => store.put(saved));
       completed += 1;
     }
-    return { completed, pending: (await visits()).filter((row) => row.sync_status !== "Synchronisé").length };
+    const pulled = await pullFromCloud(sb);
+    return { completed, pending: (await visits()).filter((row) => row.sync_status !== "Synchronisé").length, imported: pulled.imported, protectedLocal: pulled.protectedLocal };
   }
 
   async function exportBundle(visitId) {
@@ -452,7 +497,7 @@
 
   const api = {
     initialize, setEnabled, isEnabled: () => enabled, cacheUserContext, restoreUserContext, createVisit, saveVisit, createCorrection, softDeleteVisit, restoreVisit, visit, visits,
-    photos, addPhoto, deletePhoto, finalize, sync, storageEstimate, requestPersistence,
+    photos, addPhoto, deletePhoto, finalize, sync, pullFromCloud, storageEstimate, requestPersistence,
     exportBundle, createArchive, scoreItems, sha256,
     get ownerId() { return ownerId; },
     bucket: BUCKET
